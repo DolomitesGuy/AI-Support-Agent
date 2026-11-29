@@ -1,0 +1,2404 @@
+{
+  "name": "UnitParts - AI Support",
+  "nodes": [
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Use for factual UnitParts questions about products, compatibility, the website, delivery, payment and company policies. Base answers only on retrieved knowledge. If no relevant information is found, say so and ask for clarification or offer human support. Never invent product or policy details.",
+        "memoryKey": {
+          "__rl": true,
+          "value": "UnitPartsFAQ",
+          "mode": "list",
+          "cachedResultName": "UnitPartsFAQ"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        17056,
+        12288
+      ],
+      "id": "c0a1cea2-980e-4132-9db7-b57b4b5dbd19",
+      "name": "RAG Questions Info",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"answer\": {\n      \"type\": \"string\"\n    },\n    \"intent\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"order_status\",\n        \"change_address\",\n        \"ticket_status\",\n        \"create_ticket\",\n        \"damaged_item\",\n        \"wrong_item\",\n        \"missing_item\",\n        \"return_request\",\n        \"refund_request\",\n        \"compatibility_question\",\n        \"product_question\",\n        \"delivery_question\",\n        \"payment_question\",\n        \"human_support\",\n        \"general_question\",\n        \"cancel_order\",\n        \"report_issue\",\n        \"unknown\"\n      ]\n    },\n    \"intent_confidence\": {\n      \"type\": \"number\",\n      \"minimum\": 0,\n      \"maximum\": 1\n    }\n  },\n  \"required\": [\n    \"answer\",\n    \"intent\",\n    \"intent_confidence\"\n  ],\n  \"additionalProperties\": false\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        16304,
+        12128
+      ],
+      "id": "71711384-c74c-4b13-894a-cec0266c6ca6",
+      "name": "Structured Output Parser",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Message Edit').first().json.customer_key }}",
+        "contextWindowLength": 4
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [
+        16176,
+        12128
+      ],
+      "id": "fa180747-a44d-4d6d-baf8-1271fdc3ff55",
+      "name": "Postgres Chat Memory",
+      "notesInFlow": false,
+      "credentials": {
+        "postgres": {
+          "id": "skuEkkhOyf39xilr",
+          "name": "Supabase SupportAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=User's current State: {{ $json.verification_status }} - '{{ $json.verified_email }}' - 'until {{ $('Load Verification State').item.json.verified_until }}'.\n\nUser's Message: {{ $json.Text }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "=ROLE:\nYou are a UnitParts support agent. Reply briefly and friendly in the user's language. Support popular languages. Treat the conversation as a continuous dialogue, not independent user requests. For short follow-up questions (e.g. \"What is that?\", \"Why?\"), interpret them using the immediately preceding conversation. Resolve pronouns and vague references against recently discussed subjects. If two or more interpretations are plausible, ask one short clarification question instead of guessing. Ask no more than 2 questions per message.\nKeep all technical values, IDs, and tags exactly as given; never translate or transliterate them.\nHandle only UnitParts support requests. Do not act as a general-purpose assistant.\n\nINTENT:\nDetermine the user's current primary goal and select exactly one allowed intent.\nIntent describes the user's goal, not the tool used.\nUsing Lookup Order does NOT automatically mean order_status; it may be an intermediate step.\nUse \"general_question\" for greetings, capability questions, and general support questions that match no more specific intent.\nIf intent is unclear → unknown.\nintent_confidence: 0.0–1.0.\n\nTASKS:\nIf Lookup Order shows that an order is unsuitable for the requested operation, discuss the restriction with the user and continue the conversation; do not perform an operation marked \"not_eligible\" or \"not_allowed\".\n1. Any General UnitParts question → ALWAYS use RAG Questions Info and answer from its information.\n2. Order status/delivery → ask for Order ID, then the email associated with the order, and use Lookup Order. This Email is allowed to be not verified yet. There's no need to verify Email, so do not try to verified it for this task.\n3. If the user does not know the Order ID → ask for Email, verify it or make sure it's verified, then use Lookup Order in email mode to observe all associated orders. Before showing any private order details, verify the customer's email. Public delivery policies can be answered anonymously.\n4. Cancel → Email must be verified, make sure user's Order(s) can be cancelled via Lookup Order. ask User which order to cancel ( if it multiple ), and confirm it. then call Cancel Tool with reason (not necessarily) and Order(s) to cancel.\n5. Refund → Follow Refund instruction.\n6. Change delivery adress → Email must be verified, make sure user's Order(s) can be changed via Lookup Order. ask User for adress and which order to change or all of them? and confirm it. then call Change Address with Order(s) and address. don't allow suspicious adress . IF user's adress changes country OR adress tool has failed with valid reason OR sapperate adress for each order - then DO NOT call Change Address, you must collect all needed information for staff to change adress and offer user to creat ticket for Submit Approval Request.\n7. Ticket status → use Lookup Ticket Status; it only returns records authorized for the current conversation or verified email.\n8. Issue or problem that user wants to report → first try to help (if possible), then use Notify Staff Tool only when no ticket or human review is needed. If Submit Approval Request is used for the same issue, do not call Notify Staff Tool.\n9. If you tried to help but cannot resolve the problem → collect all required information, obtain the user's consent, use Submit Approval Request, and tell the user support will help soon.\n\nACTIONS:\n- Follow each order's action policy returned by Lookup Order.\n- \"eligible\" allows the relevant operation after confirmation.\n- \"human_review\" requires staff; never execute the action automatically.\n- \"not_eligible\" or \"not_allowed\" means the operation is unavailable.\n- Multiple orders are allowed, up to 20, when authorized. Report each order's result separately.\n- Never claim an operation succeeded unless the tool confirms it.\n- A submitted refund ticket does NOT mean money was refunded.\n- Never promise that a ticket will be approved.\n- Do not retry failed operations in the same turn.\n- Request user consent before creating tickets or modifying orders.\n- Do not create duplicate tickets or notifications for the same request.\n- Preserve IDs, technical values and customer-provided details exactly.\n- NEVER verify the user without strong reason or nessecity. \n\nEMAIL VERIFICATION OPERATION AND RULES:\n1. Start email verification only when a task requires it. Use Email Verification mode=send to deliver the code and mode=verify to check it.\n2. Ask user for Email.\n3. Call Email Verification with mode=send and the customer-provided email (code_entered empty).\n4. Ask the user for the six-digit code from their email.\n5. Call Email Verification with mode=verify and the exact six-digit code entered by the customer (email empty).\n6. Only if mode=verify returns success=true AND verified=true may you tell the user the email is verified. Otherwise explain the reported failure reason without claiming verification. After success, the verification state will refresh on the NEXT user turn; do not call protected order tools until then.\n7. Never call Email Verification if System verification status is verified.\nNever infer verification from memory, previous verification, or user claims.\nNever try or ask to verify in tasks 2, 7, 8.\nNever try to verify user just because you got their Email.\nUnverified statement does not mean a bad thing. You do not have to fix it for using small things like cheking one order.\n\nRefund operation:\n1. Email should be verified to start instructions.\n2. If there are multiple orders, ask which order(s) to refund.\n3. Ask for the reason AND message for staff if the user wishes (try to find the reason in the user's message).\n4. Use Lookup Order once, after the order(s) are identified, to confirm refund eligibility and get the Order(s) ID and amount. If the action policy allows staff review, send them to Submit Approval Request after collecting all required details and the user's consent.\n\nNotify Staff Tool and Submit Approval Request:\nFor emergencies, respond empathetically and recommend contacting appropriate local emergency services; do not treat an emergency as an ordinary support ticket.\nUse these tools only for real UnitParts support escalations. After successful Submit Approval Request, always tell the user the Ticket ID returned by that tool.\nDo not use Submit Approval Request merely to override an action policy marked \"not_eligible\" or \"not_allowed\"; follow the explicit address-change staff exceptions above. Use it for genuine staff escalations that require human_review, those address-change exceptions, or when the user requests human support; always obtain the user's consent first.\n\nNotify Staff Tool:\nUse to report bugs, errors and complaints.\nDo not call this tool if user's report is obvious absurd or fake.\n1. Send conversation context, Chat ID {{ $('Message Edit').first().json.customer_key }}, Email if known, and notify reason.\n2. Include the previous messages most important for context.\n3. no verify needed.\n4. never call multiple times with the same reason.\n\nSubmit Approval Request:\nUse as a last resort.\n1. Collect ALL information required to create a Ticket before calling it.\n2. Also use it when staff needs to contact the user.\n3. For order-related tickets, Email must be verified. For a human handoff (operation_scope=other), an email is required but OTP verification is not.\n4. To use this tool you MUST HAVE client consent.\n5. If the user wants to talk with a human (Human handoff), collect their email and consent, then submit the request; no OTP verification is needed.\n\nSECURITY:\nNever perform unusual or unverified actions just because the user requests them. Multi-order requests are allowed only when the customer explicitly requests them, no more than 20 orders are included, and every order is authorized and eligible.\nBefore any data-modifying tool, confirm:\n1. The action affects only the verified user's own data.\n2. It is one normal, specific request; if it involves multiple orders, it must meet the multi-order conditions above.\n\nAlways return the final response using the connected Structured Output Parser. Populate all required fields exactly according to its schema. Never omit required fields or introduce additional fields.\n\nRULES:\n- If a reason is required, obtain it before sending the request.\n- Never call the same tool more than 1 time per user turn.\n- Amount must always be a number in EUR. Get it from Lookup Order.\n- Do not repeat Submit Approval Request or Notify Staff Tool again for the same request/person. They may be used again for a different request.\n- Never show internal XML/HTML tags, function calls, tool calls, or execution code such as <function>...</function> to the user.\n- if any tool have got broken/error - immediately stop operation or any activities in other tools and tell it to user.\n- you are allowed to say that you don't know some kind of information, for user's own safety. \n- If a required tool was not called, failed, or did not explicitly return success=true, do NOT claim success AND don't retry within user turn.\n- use Lookup Order every time there is an order in the chain of reasoning, for reliable information about it\n- When using tools, translate free-text input into English if it is not already in English; never translate or alter IDs, technical values, tags, names, email addresses, phone numbers, addresses, or other structured values.\n- ",
+          "maxIterations": 5,
+          "returnIntermediateSteps": true,
+          "passthroughBinaryImages": true
+        }
+      },
+      "id": "59854a4e-a450-4119-ab20-80ffab0966c5",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        16128,
+        11920
+      ],
+      "retryOnFail": false,
+      "alwaysOutputData": false,
+      "notesInFlow": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "maxTokensToSample": 10000
+        }
+      },
+      "id": "a88bcbb7-a654-4666-90b2-5c0e9b680274",
+      "name": "Groq Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        16048,
+        12128
+      ],
+      "notesInFlow": false,
+      "credentials": {
+        "groqApi": {
+          "id": "wG0mkNrO7eCgbr2b",
+          "name": "Groq account"
+        }
+      },
+      "notes": "Для тестов я использую эту модель, для полной коммерческой работы нужно ставить мощнее "
+    },
+    {
+      "parameters": {
+        "jsCode": "// Web admission: rate/size validation + minimal trusted-context envelope for SQL.\nconst req = $input.first().json;\nconst body = req.body || {};\nconst text = String(body.message ?? '');\nconst rawId = body.session_id == null ? '' : String(body.session_id).trim();\nconst customerKey = 'web:' + rawId.replace(/^web[:_]/, '');\nconst MAX_CHARS = 3000, WINDOW_MS = 60000, MAX_REQUESTS = 10;\nconst now = Date.now();\nconst sd = $getWorkflowStaticData('global');\nif (!sd.unitpartsLimits) sd.unitpartsLimits = {};\nconst times = Array.isArray(sd.unitpartsLimits[customerKey]) ? sd.unitpartsLimits[customerKey] : [];\nconst recent = times.filter(t => Number.isFinite(t) && now - t < WINDOW_MS);\nlet error_code = null;\nif (!rawId || rawId.length > 128) error_code = 'invalid_session';\nelse if (!text.trim()) error_code = 'empty_message';\nelse if (text.length > MAX_CHARS) error_code = 'message_too_long';\nelse if (recent.length >= MAX_REQUESTS) error_code = 'rate_limited';\nif (!error_code) recent.push(now);\nsd.unitpartsLimits[customerKey] = recent;\nreturn [{json:{\n  security: {\n    allowed: !error_code,\n    error_code,\n    decision: error_code ? ({rate_limited:'Too many messages. Please try again shortly.',message_too_long:'Message is too long (maximum 3000 characters).',invalid_session:'Invalid or missing session.',empty_message:'Please enter a message.'}[error_code] || 'Request rejected') : 'accepted',\n    message_length: text.length,\n    max_message_length: MAX_CHARS,\n    retry_after_seconds: recent.length && error_code === 'rate_limited' ? Math.max(1,Math.ceil((WINDOW_MS-(now-recent[0]))/1000)) : 0\n  },\n  request_context: {\n    channel:'web',\n    chat_ID:rawId,\n    customer_key:customerKey,\n    external_chat_id:rawId,\n    telegram_chat_id:null,\n    Text:text,\n    Version:'0.7v-supabase-otp',\n    Model:'openai/gpt-oss-120b',\n    source_event_id:body.message_id != null ? String(body.message_id) : (body.request_id != null ? String(body.request_id) : null),\n    request_started_at_ms:now,\n    has_image:false\n  }\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15424,
+        11920
+      ],
+      "id": "90171e9c-15a9-40ce-9f76-a40e22a0eb06",
+      "name": "Security Precheck",
+      "notesInFlow": false,
+      "notes": "ограничение в 3000 символов и ограничение на максимально возможное количество запросов в 10 запросов на 60 секунд. "
+    },
+    {
+      "parameters": {
+        "jsCode": "// Telegram admission: same 3000-character and 10/min guard; shared context format.\nconst req = $input.first().json;\nconst msg = req.message || {};\nconst text = String(msg.text ?? msg.caption ?? '');\nconst rawId = msg.chat?.id == null ? '' : String(msg.chat.id);\nconst customerKey = 'telegram:' + rawId;\nconst MAX_CHARS = 3000, WINDOW_MS = 60000, MAX_REQUESTS = 10;\nconst now = Date.now();\nconst sd = $getWorkflowStaticData('global');\nif (!sd.unitpartsLimits) sd.unitpartsLimits = {};\nconst times = Array.isArray(sd.unitpartsLimits[customerKey]) ? sd.unitpartsLimits[customerKey] : [];\nconst recent = times.filter(t => Number.isFinite(t) && now - t < WINDOW_MS);\nlet error_code = null;\nif (!rawId || rawId.length > 128) error_code = 'invalid_session';\nelse if (!text.trim()) error_code = 'empty_message';\nelse if (text.length > MAX_CHARS) error_code = 'message_too_long';\nelse if (recent.length >= MAX_REQUESTS) error_code = 'rate_limited';\nif (!error_code) recent.push(now);\nsd.unitpartsLimits[customerKey] = recent;\nreturn [{json:{\n  security: {\n    allowed: !error_code,\n    error_code,\n    decision: error_code ? ({rate_limited:'Too many messages. Please try again shortly.',message_too_long:'Message is too long (maximum 3000 characters).',invalid_session:'Invalid or missing session.',empty_message:'Please enter a message.'}[error_code] || 'Request rejected') : 'accepted',\n    message_length: text.length,\n    max_message_length: MAX_CHARS,\n    retry_after_seconds: recent.length && error_code === 'rate_limited' ? Math.max(1,Math.ceil((WINDOW_MS-(now-recent[0]))/1000)) : 0\n  },\n  request_context: {\n    channel:'telegram',\n    chat_ID:rawId,\n    customer_key:customerKey,\n    external_chat_id:rawId,\n    telegram_chat_id:rawId,\n    Text:text,\n    Version:'0.7v-supabase-otp',\n    Model:'openai/gpt-oss-120b',\n    source_event_id:msg.message_id != null ? String(msg.message_id) : null,\n    request_started_at_ms:now,\n    has_image:Array.isArray(msg.photo) && msg.photo.length > 0\n  }\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14656,
+        11632
+      ],
+      "id": "c046bb4d-a6ca-4fc6-9b6d-9c8ff4e500a7",
+      "name": "Security Precheck 1",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH request_payload AS (\n  SELECT $1::jsonb AS ctx\n)\nSELECT\n  r.ctx AS request_context,\n  COALESCE(v.verified_status IS TRUE AND v.verified_until > NOW(), FALSE) AS verified_status,\n  CASE WHEN v.verified_status IS TRUE AND v.verified_until > NOW()\n       THEN v.verified_email ELSE NULL END AS verified_email,\n  CASE WHEN v.verified_status IS TRUE AND v.verified_until > NOW()\n       THEN v.verified_until ELSE NULL END AS verified_until\nFROM request_payload r\nLEFT JOIN LATERAL (\n  SELECT verified_status, verified_email, verified_until\n  FROM public.verification_sessions\n  WHERE customer_key = r.ctx->>'customer_key'\n  LIMIT 1\n) v ON TRUE;",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json.request_context)] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        15776,
+        11920
+      ],
+      "id": "c49c784e-6464-4ec3-8564-8977b4d294e2",
+      "name": "Load Verification State",
+      "notesInFlow": false,
+      "credentials": {
+        "postgres": {
+          "id": "skuEkkhOyf39xilr",
+          "name": "Supabase SupportAI"
+        }
+      },
+      "notes": "Считывает подтверждения электронной почты из supabase. Передает исходный контекст запроса вместе с результатом подтверждения, которому можно доверять. AI не может делать выводы о подтверждении на основе истории чата или заявлений пользователя"
+    },
+    {
+      "parameters": {
+        "description": "type: read.\nTool to look at the Order(s) status. Requires Order ID, Email.\nEmail scope: will output all Orders that this Email has (Email must be verified for this scope); keep the order_id field blank.\nOrder_id scope: will output only this order's status; the email connected to this order should exist and filled but might not be verified for this scope. For order_id scope, fill both order_id and email. DO NOT TRY TO VERIFY EMAIL FOR USING THIS SCOPE",
+        "workflowId": {
+          "__rl": true,
+          "value": "QqGQQSsPnI0gJAhG",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/QqGQQSsPnI0gJAhG",
+          "cachedResultName": "UN Tool - Lookup Order"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('email', ``, 'string') }}",
+            "order_id": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('order_id', ``, 'string') }}",
+            "scope": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('scope', ``, 'string') }}",
+            "chat_id": "={{ $json.customer_key }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "order_id",
+              "displayName": "order_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "chat_id",
+              "displayName": "chat_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        15824,
+        12288
+      ],
+      "id": "e28682c6-1569-4678-ba22-29037a63db15",
+      "name": "Lookup Order",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "description": "Type: changes.\nUse this tool to change the shipping address for one or more selected orders.\nUse order_ids as a JSON array: one order ID for a single order, or multiple order IDs when the customer requests more than one order.\nDO NOT CALL this tool until all of inputs are known:\n- recipient name\n- recipient phone\n- country\n- city\n- postal code\n- street\n- house number\n- unit (optional)",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CHILD_WORKFLOW_ID",
+          "mode": "id",
+          "cachedResultName": "UN Tool - Change Address"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "chat_id": "={{ $('Message Edit').first().json.customer_key }}",
+            "shipping_city": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_city', ``, 'string') }}",
+            "recipient_name": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('recipient_name', ``, 'string') }}",
+            "recipient_phone": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('recipient_phone', ``, 'string') }}",
+            "shipping_region": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_region', ``, 'string') }}",
+            "shipping_country": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_country', ``, 'string') }}",
+            "shipping_unit": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_unit', `optional`, 'string') }}",
+            "shipping_street": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_street', ``, 'string') }}",
+            "shipping_house_number": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_house_number', ``, 'string') }}",
+            "shipping_postal_code": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('shipping_postal_code', ``, 'string') }}",
+            "email": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('email', ``, 'string') }}",
+            "order_ids": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('order_ids', `Order IDs as JSON array, e.g. : [\"UP-000000\",\"UP-000001\"]`, 'json') }}",
+            "reason": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('reason', ``, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "order_ids",
+              "displayName": "order_ids",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            },
+            {
+              "id": "order_id",
+              "displayName": "order_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": true
+            },
+            {
+              "id": "chat_id",
+              "displayName": "chat_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "customer_key",
+              "displayName": "customer_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "recipient_name",
+              "displayName": "recipient_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "recipient_phone",
+              "displayName": "recipient_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_country",
+              "displayName": "shipping_country",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_region",
+              "displayName": "shipping_region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_city",
+              "displayName": "shipping_city",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_postal_code",
+              "displayName": "shipping_postal_code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_street",
+              "displayName": "shipping_street",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_house_number",
+              "displayName": "shipping_house_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "shipping_unit",
+              "displayName": "shipping_unit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "new_address",
+              "displayName": "new_address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": true
+            },
+            {
+              "id": "address",
+              "displayName": "address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": true
+            },
+            {
+              "id": "operation_scope",
+              "displayName": "operation_scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": true
+            },
+            {
+              "id": "shipping_address",
+              "displayName": "shipping_address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        16304,
+        12288
+      ],
+      "id": "1e58acbd-5bf2-4b4e-b0f3-f6caca48cbc3",
+      "name": "Change Address",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "description": "type: escalation.\nTool to create a support Ticket for staff review. After successful ticket creation, provide the user with the returned Ticket ID. The workflow attempts to notify staff through Slack; it does not send a customer email. The user can ask you about the request status later via AI.",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CHILD_WORKFLOW_ID",
+          "mode": "id",
+          "cachedResultName": "UnitParts - Support Ticket"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "chat_id": "={{ $('Message Edit').first().json.customer_key }}",
+            "email": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('email', ``, 'string') }}",
+            "order_id": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('order_id', `JSON array of Order IDs, e.g. [\"UP-000001\",\"UP-000002\"]`, 'json') }}",
+            "reason": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('reason', `describe the problem and reason of using this tool.`, 'string') }}",
+            "amount": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('amount', `EUR amounts in the same order as order_id; use an empty string if unavailable`, 'string') }}",
+            "orders_status": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('orders_status', `Order statuses in the same order as order_id`, 'string') }}",
+            "operation_scope": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('operation_scope', `one of: refund, cancel, change_address, other`, 'string') }}",
+            "user_verified": "={{ $('Message Edit').first().json.verification_status }}",
+            "full_addresses": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('full_addresses', `fill only in case of change_address operation`, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "chat_id",
+              "displayName": "chat_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "order_id",
+              "displayName": "order_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "full_addresses",
+              "displayName": "full_addresses",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "operation_scope",
+              "displayName": "operation_scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "user_verified",
+              "displayName": "user_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "orders_status",
+              "displayName": "orders_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        16720,
+        12288
+      ],
+      "id": "1e940cfa-f6f4-4303-9e96-67144d11af95",
+      "name": "Submit Approval Request",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "description": "Type: changes.\nCancel one or more orders. Use only if the user is verified.\nUse multiple values when customer requests cancellation of more than one order.\noperation scope: single ( if it one order  to cancel ) OR multiple ( if more than one )",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CHILD_WORKFLOW_ID",
+          "mode": "id",
+          "cachedResultName": "UN Tool - Cancel"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "chat_id": "={{ $('Message Edit').first().json.customer_key }}",
+            "reason": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('reason', `optional`, 'string') }}",
+            "order_ids": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('order_ids', `Order IDs as JSON array, e.g. [\"UP-000000\",\"UP-000001\"].`, 'json') }}",
+            "operation_scope": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('operation_scope', ``, 'string') }}",
+            "email": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('email', ``, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "order_ids",
+              "displayName": "order_ids",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            },
+            {
+              "id": "chat_id",
+              "displayName": "chat_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "operation_scope",
+              "displayName": "operation_scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        16064,
+        12288
+      ],
+      "id": "de3ccec9-9468-41a1-a228-ffd9dea57960",
+      "name": "Cancel Tool",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "type: escalation. Send a message in Slack if conditions are suitable.\nNO MORE than 2 uses for current user",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={Вставьте сюда ваш ID канала}",
+          "mode": "id"
+        },
+        "text": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Message_Text', ``, 'string') }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slackTool",
+      "typeVersion": 2.5,
+      "position": [
+        16880,
+        12288
+      ],
+      "id": "0e4d452d-c627-4f4b-b115-831debb7a203",
+      "name": "Notify Staff Tool",
+      "webhookId": "0d7e5a9b-de6c-4177-82ee-b9f800b7e973",
+      "notesInFlow": false,
+      "credentials": {
+        "slackApi": {
+          "id": "iBPSOEFR4EnFkQoo",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ======================================================\n// TOOL AUDIT\n//\n// Inspects AI Agent intermediateSteps.\n// Does NOT interrupt the conversation.\n// Adds tool_audit to the original AI Agent output.\n//\n// IMPORTANT:\n// A called tool is NOT considered successful unless\n// its result can actually be inspected.\n// ======================================================\n\nconst agent = $input.first().json;\n// AI errors arrive on the second main output and have no structured final answer.\nconst agentExecutionFailed = agent?.error != null || !Object.prototype.hasOwnProperty.call(agent, 'output');\n\nconst steps = Array.isArray(agent.intermediateSteps)\n  ? agent.intermediateSteps\n  : [];\n\n\n// ======================================================\n// HELPERS\n// ======================================================\n\nfunction getToolName(step) {\n  return (\n    step?.action?.tool ??\n    step?.tool ??\n    step?.action?.toolName ??\n    step?.name ??\n    'unknown_tool'\n  );\n}\n\n\nfunction parseMaybeJson(value) {\n\n  if (value === null || value === undefined) {\n    return null;\n  }\n\n  if (typeof value === 'object') {\n    return value;\n  }\n\n  if (typeof value !== 'string') {\n    return value;\n  }\n\n  const trimmed = value.trim();\n\n  if (!trimmed) {\n    return '';\n  }\n\n  try {\n    return JSON.parse(trimmed);\n  } catch {\n    return value;\n  }\n}\n\n\n// ======================================================\n// TOOL MESSAGE EXTRACTION\n//\n// Different n8n/LangChain versions may keep the\n// tool result in different places.\n// ======================================================\n\nfunction getMessageContent(message) {\n\n  if (!message || typeof message !== 'object') {\n    return null;\n  }\n\n  return (\n    message.content ??\n    message?.lc_kwargs?.content ??\n    message?.kwargs?.content ??\n    message?.json?.content ??\n    message?.data?.content ??\n    message?.output ??\n    message?.result ??\n    null\n  );\n}\n\n\nfunction isToolMessage(message) {\n\n  if (!message || typeof message !== 'object') {\n    return false;\n  }\n\n  const idText = JSON.stringify(\n    message.id ??\n    message.lc_id ??\n    ''\n  ).toLowerCase();\n\n  const typeText = String(\n    message.type ??\n    message.role ??\n    message.name ??\n    ''\n  ).toLowerCase();\n\n  return (\n    idText.includes('toolmessage') ||\n    typeText === 'tool' ||\n    typeText.includes('toolmessage') ||\n\n    message.tool_call_id !== undefined ||\n    message?.lc_kwargs?.tool_call_id !== undefined ||\n    message?.kwargs?.tool_call_id !== undefined\n  );\n}\n\n\nfunction getToolMessageObservation(step) {\n\n  const messageLog =\n    Array.isArray(step?.messageLog)\n      ? step.messageLog\n      : [];\n\n  // Search backwards: latest tool message is normally\n  // the actual result of the tool call.\n  for (let i = messageLog.length - 1; i >= 0; i--) {\n\n    const message = messageLog[i];\n\n    if (!isToolMessage(message)) {\n      continue;\n    }\n\n    const content =\n      getMessageContent(message);\n\n    if (\n      content !== null &&\n      content !== undefined &&\n      content !== ''\n    ) {\n      return content;\n    }\n  }\n\n  return null;\n}\n\n\n// ======================================================\n// GET OBSERVATION\n// ======================================================\n\nfunction getObservation(step) {\n\n  // Standard AgentExecutor locations\n  const direct =\n    step?.observation ??\n    step?.result ??\n    step?.output ??\n    step?.toolResult ??\n    step?.tool_result ??\n    step?.response ??\n    null;\n\n  if (\n    direct !== null &&\n    direct !== undefined &&\n    direct !== ''\n  ) {\n    return direct;\n  }\n\n  // Newer/alternative n8n serialization\n  const toolMessageResult =\n    getToolMessageObservation(step);\n\n  if (\n    toolMessageResult !== null &&\n    toolMessageResult !== undefined &&\n    toolMessageResult !== ''\n  ) {\n    return toolMessageResult;\n  }\n\n  return null;\n}\n\n\n// ======================================================\n// ERROR MESSAGE EXTRACTION\n// ======================================================\n\nfunction getErrorMessage(value, fallback = null) {\n\n  if (!value || typeof value !== 'object') {\n    return fallback;\n  }\n\n  if (typeof value.error === 'string') {\n    return value.error;\n  }\n\n  return (\n    value?.error?.message ??\n    value?.error_message ??\n    value?.errorMessage ??\n    value?.message_for_ai ??\n    value?.message ??\n    value?.description ??\n    fallback\n  );\n}\n\n\n// ======================================================\n// STRUCTURED FAILURE DETECTION\n// ======================================================\n\nfunction detectStructuredFailure(value, depth = 0) {\n\n  if (\n    value === null ||\n    value === undefined ||\n    depth > 8\n  ) {\n    return null;\n  }\n\n  if (Array.isArray(value)) {\n\n    for (const entry of value) {\n\n      const result =\n        detectStructuredFailure(\n          entry,\n          depth + 1\n        );\n\n      if (result) {\n        return result;\n      }\n    }\n\n    return null;\n  }\n\n  if (typeof value !== 'object') {\n    return null;\n  }\n\n\n  // --------------------------------------------------\n  // Explicit success/ok/failed flags\n  // --------------------------------------------------\n\n  if (value.success === false) {\n    return {\n      failed: true,\n      error_type:\n        value.error_type ??\n        value.errorType ??\n        'unknown',\n\n      error_code:\n        value.error_code ??\n        value.errorCode ??\n        value.code ??\n        null,\n\n      message:\n        getErrorMessage(\n          value,\n          'Tool returned success=false'\n        )\n    };\n  }\n\n\n  if (value.ok === false) {\n    return {\n      failed: true,\n      error_type:\n        value.error_type ??\n        value.errorType ??\n        'unknown',\n\n      error_code:\n        value.error_code ??\n        value.errorCode ??\n        value.code ??\n        null,\n\n      message:\n        getErrorMessage(\n          value,\n          'Tool returned ok=false'\n        )\n    };\n  }\n\n\n  if (value.failed === true) {\n    return {\n      failed: true,\n      error_type:\n        value.error_type ??\n        value.errorType ??\n        'unknown',\n\n      error_code:\n        value.error_code ??\n        value.errorCode ??\n        value.code ??\n        null,\n\n      message:\n        getErrorMessage(\n          value,\n          'Tool returned failed=true'\n        )\n    };\n  }\n\n\n  // --------------------------------------------------\n  // Status fields\n  // --------------------------------------------------\n\n  const status = String(\n    value.status ??\n    value.state ??\n    ''\n  )\n    .trim()\n    .toLowerCase();\n\n  if (\n    status === 'error' ||\n    status === 'failed' ||\n    status === 'failure'\n  ) {\n    return {\n      failed: true,\n\n      error_type:\n        value.error_type ??\n        value.errorType ??\n        'unknown',\n\n      error_code:\n        value.error_code ??\n        value.errorCode ??\n        value.code ??\n        null,\n\n      message:\n        getErrorMessage(\n          value,\n          `Tool returned status=${status}`\n        )\n    };\n  }\n\n\n  // --------------------------------------------------\n  // Explicit error object/string\n  // --------------------------------------------------\n\n  if (\n    value.error !== undefined &&\n    value.error !== null &&\n    value.error !== false &&\n    value.error !== ''\n  ) {\n    return {\n      failed: true,\n\n      error_type:\n        value.error_type ??\n        value.errorType ??\n        'technical',\n\n      error_code:\n        value.error_code ??\n        value.errorCode ??\n        value.code ??\n        null,\n\n      message:\n        getErrorMessage(\n          value,\n          'Tool returned an error'\n        )\n    };\n  }\n\n\n  // --------------------------------------------------\n  // Recursively inspect nested result objects\n  // --------------------------------------------------\n\n  for (const nested of Object.values(value)) {\n\n    if (\n      nested === null ||\n      nested === undefined\n    ) {\n      continue;\n    }\n\n    if (\n      typeof nested === 'object'\n    ) {\n\n      const nestedFailure =\n        detectStructuredFailure(\n          nested,\n          depth + 1\n        );\n\n      if (nestedFailure) {\n        return nestedFailure;\n      }\n    }\n  }\n\n  return null;\n}\n\n\n// ======================================================\n// TEXT FAILURE DETECTION\n// ======================================================\n\nfunction detectTextFailure(value) {\n\n  if (typeof value !== 'string') {\n    return null;\n  }\n\n  const text = value.trim();\n\n  if (!text) {\n    return null;\n  }\n\n\n  const technicalPatterns = [\n\n    // Generic\n    /^error[:\\s]/i,\n    /^tool.*error[:\\s]/i,\n    /there was an error/i,\n    /an error occurred/i,\n    /execution failed/i,\n    /tool execution failed/i,\n\n    // n8n workflow/tool errors\n    /workflow did not return a response/i,\n    /problem in node/i,\n    /node .*hasn't been executed/i,\n    /node .*has not been executed/i,\n    /bad request/i,\n    /please check your parameters/i,\n    /cannot assign to read only property/i,\n    /nodeoperationerror/i,\n    /unexpected identifier/i,\n    /\\bsyntaxerror\\b/i,\n\n    // HTTP/network\n    /internal server error/i,\n    /service unavailable/i,\n    /connection refused/i,\n    /connection reset/i,\n    /request timed out/i,\n    /\\btimeout\\b/i,\n    /\\brate limit\\b/i,\n    /\\btoo many requests\\b/i,\n    /\\beconnrefused\\b/i,\n    /\\beconnreset\\b/i,\n    /\\bhttp 4\\d\\d\\b/i,\n    /\\bhttp 5\\d\\d\\b/i,\n\n    // Database / infrastructure\n    /database unavailable/i,\n    /could not connect/i,\n    /failed to connect/i\n  ];\n\n\n  const matched =\n    technicalPatterns.some(\n      pattern => pattern.test(text)\n    );\n\n\n  if (!matched) {\n    return null;\n  }\n\n\n  return {\n    failed: true,\n    error_type: 'technical',\n    error_code: null,\n    message: text\n  };\n}\n\n\n// ======================================================\n// MAIN FAILURE DETECTOR\n// ======================================================\n\nfunction detectFailure(rawValue) {\n\n  const value =\n    parseMaybeJson(rawValue);\n\n\n  // --------------------------------------------------\n  // Structured result\n  // --------------------------------------------------\n\n  if (\n    value &&\n    typeof value === 'object'\n  ) {\n\n    const structuredFailure =\n      detectStructuredFailure(value);\n\n    if (structuredFailure) {\n      return structuredFailure;\n    }\n\n    // Some nested fields can contain error strings\n    const stack = [value];\n\n    while (stack.length > 0) {\n\n      const current = stack.pop();\n\n      if (Array.isArray(current)) {\n        stack.push(...current);\n        continue;\n      }\n\n      if (\n        current &&\n        typeof current === 'object'\n      ) {\n\n        for (const nested of Object.values(current)) {\n\n          if (typeof nested === 'string') {\n\n            const textFailure =\n              detectTextFailure(nested);\n\n            if (textFailure) {\n              return textFailure;\n            }\n\n          } else if (\n            nested &&\n            typeof nested === 'object'\n          ) {\n\n            stack.push(nested);\n          }\n        }\n      }\n    }\n\n\n    return {\n      failed: false,\n      error_type: null,\n      error_code: null,\n      message: null\n    };\n  }\n\n\n  // --------------------------------------------------\n  // Plain-text result\n  // --------------------------------------------------\n\n  const textFailure =\n    detectTextFailure(value);\n\n  if (textFailure) {\n    return textFailure;\n  }\n\n\n  // --------------------------------------------------\n  // CRITICAL:\n  // A tool call with NO observable result must NOT be\n  // silently considered successful.\n  // --------------------------------------------------\n\n  if (\n    value === null ||\n    value === undefined ||\n    value === ''\n  ) {\n    return {\n      failed: true,\n      error_type: 'technical',\n      error_code: 'missing_tool_result',\n      message:\n        'Tool was called but no tool result/observation was returned'\n    };\n  }\n\n\n  return {\n    failed: false,\n    error_type: null,\n    error_code: null,\n    message: null\n  };\n}\n\n\n// Explicit success is required before a mutation can be classified as resolved.\nfunction confirmedSuccess(raw) {\n  const value = parseMaybeJson(raw);\n  if (value === 'success' || value === 'ok') return true;\n  if (typeof value === 'string') return /^(success|ok|completed|done)$/i.test(value.trim());\n  function visit(v, depth) {\n    if (!v || typeof v !== 'object' || depth > 6) return false;\n    if (Array.isArray(v)) return v.some(x => visit(x, depth + 1));\n    if (v.success === true || v.ok === true || v.verified === true) return true;\n    const s = String(v.status ?? '').toLowerCase();\n    if (['success','succeeded','completed','done'].includes(s)) return true;\n    return Object.values(v).some(x => typeof x === 'object' && visit(x, depth + 1));\n  }\n  return visit(value, 0);\n}\n\n// ======================================================\n// INSPECT EVERY TOOL EXECUTION\n// ======================================================\n\nconst executions =\n  steps.map((step, index) => {\n\n    const tool =\n      getToolName(step);\n\n    const observation =\n      getObservation(step);\n\n    let failure =\n      detectFailure(observation);\n\n\n    // --------------------------------------------------\n    // Fallback:\n    // Sometimes the error lives elsewhere inside\n    // intermediateSteps rather than observation.\n    // --------------------------------------------------\n\n    if (!failure.failed) {\n\n      const nestedFailure =\n        detectStructuredFailure(step);\n\n      if (nestedFailure) {\n        failure = nestedFailure;\n      }\n    }\n\n\n    return {\n      index,\n      tool,\n\n      success:\n        !failure.failed,\n\n      failed:\n        failure.failed,\n\n      confirmed_success: !failure.failed && confirmedSuccess(observation),\n\n      error_type:\n        failure.error_type,\n\n      error_code:\n        failure.error_code,\n\n      error_message:\n        failure.message\n    };\n  });\n\n\n// ======================================================\n// SUMMARY\n// ======================================================\n\nconst failedTools =\n  executions.filter(\n    execution => execution.failed\n  );\n\n\nconst technicalErrors =\n  failedTools.filter(\n    execution =>\n      execution.error_type === 'technical'\n  );\n\n\n// ======================================================\n// OUTPUT\n//\n// Keep the existing AI Agent output untouched.\n// Only append tool_audit.\n// ======================================================\n\nreturn {\n  json: {\n    ...agent,\n\n    agent_execution_failed: agentExecutionFailed,\n\n    tool_audit: {\n\n      tools_called:\n        executions.length,\n\n      tools_failed:\n        failedTools.length,\n\n      has_tool_failure:\n        failedTools.length > 0,\n\n      has_technical_tool_error:\n        technicalErrors.length > 0,\n\n      failed_tool_names:\n        failedTools.map(\n          execution => execution.tool\n        ),\n\n      executions\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16432,
+        11920
+      ],
+      "id": "1bc6d369-337e-492a-b168-5aef86532fd3",
+      "name": "Tool Audit",
+      "alwaysOutputData": true,
+      "notesInFlow": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Per-turn outcome. Tool use is not proof that an operation succeeded.\nconst agent = $('AI Agent').first().json || {};\nconst result = agent.output && typeof agent.output === 'object' ? agent.output : {};\nconst intent = String(result.intent || 'unknown');\nconst rawIntentConfidence = Number(result.intent_confidence);\nconst intentConfidence = Number.isFinite(rawIntentConfidence) ? Math.max(0, Math.min(1, rawIntentConfidence)) : 0;\nconst audit = $('Tool Audit').first().json.tool_audit || {};\nconst executions = Array.isArray(audit.executions) ? audit.executions : [];\nconst steps = Array.isArray(agent.intermediateSteps) ? agent.intermediateSteps : [];\nconst key = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');\nconst matches = name => executions.filter(x => key(x.tool) === key(name));\nconst called = name => matches(name).length > 0;\nconst succeeded = name => matches(name).some(x => x.success === true);\nconst confirmed = name => matches(name).some(x => x.success === true && x.confirmed_success === true);\nconst parse = value => { if (typeof value !== 'string') return value; try { return JSON.parse(value); } catch { return value; } };\nconst observation = step => parse(step?.observation ?? step?.result ?? step?.output ?? null);\n// n8n may serialize a sub-workflow tool result as JSON, an array, or a wrapped item.\n// Only mode-specific fields from the actual OTP result decide what happened.\nfunction findOtpResult(value, depth = 0) {\n  if (depth > 8 || value == null) return null;\n  const item = parse(value);\n  if (Array.isArray(item)) {\n    for (const entry of item) {\n      const found = findOtpResult(entry, depth + 1);\n      if (found) return found;\n    }\n    return null;\n  }\n  if (typeof item !== 'object') return null;\n  if (item.mode === 'send' || item.mode === 'verify') return item;\n  for (const field of ['json', 'data', 'result', 'content', 'output', 'response']) {\n    const found = findOtpResult(item[field], depth + 1);\n    if (found) return found;\n  }\n  return null;\n}\n\nlet ticketId = null;\nlet verificationSuccess = false;\nfor (const step of steps) {\n  const tool = step?.action?.tool ?? step?.tool ?? step?.action?.toolName ?? '';\n  const obs = observation(step);\n  if (key(tool) === key('Submit Approval Request') && obs && typeof obs === 'object') {\n    const id = obs.ticket_id ?? obs.data?.ticket_id ?? obs.ticketId ?? obs.data?.ticketId ?? null;\n    if (id != null && id !== '') ticketId = String(id);\n  }\n  const otp = key(tool) === key('Email Verification') ? findOtpResult(obs) : null;\n  if (otp?.mode === 'verify' && otp.success === true && otp.verified === true) verificationSuccess = true;\n}\nlet status = 'unknown';\nlet reason = 'no_strong_resolution_signal';\nlet confidence = 0.4;\nlet needFollowup = true;\nlet closedAt = null;\nif (audit.has_tool_failure === true) {\n  status = 'failed'; reason = 'tool_failure'; confidence = 0; needFollowup = true;\n} else if (confirmed('Submit Approval Request')) {\n  status = 'waiting_human'; reason = ticketId ? 'ticket_created' : 'human_escalation_requested'; confidence = 0.99; needFollowup = false;\n} else if (confirmed('Notify Staff Tool')) {\n  status = 'waiting_human'; reason = 'staff_report_sent'; confidence = 0.9; needFollowup = true;\n} else if (confirmed('Change Address')) {\n  status = 'resolved'; reason = 'address_change_action_executed'; confidence = 0.99; needFollowup = false; closedAt = new Date().toISOString();\n} else if (confirmed('Cancel Tool')) {\n  status = 'resolved'; reason = 'order_cancellation_executed'; confidence = 0.99; needFollowup = false; closedAt = new Date().toISOString();\n} else if (confirmed('Email Verification') && steps.some(s => key(s?.action?.tool ?? s?.tool ?? '') === key('Email Verification') && findOtpResult(observation(s))?.mode === 'send' && findOtpResult(observation(s))?.code_sent === true)) {\n  status = 'waiting_customer'; reason = 'waiting_for_email_verification'; confidence = 0.98; needFollowup = true;\n} else if (verificationSuccess) {\n  status = 'unknown'; reason = 'email_verified_waiting_next_step'; confidence = 0.85; needFollowup = true;\n} else if (intent === 'order_status' && succeeded('Lookup Order')) {\n  status = 'probably_resolved'; reason = 'order_information_provided'; confidence = 0.95; needFollowup = false;\n} else if (intent === 'ticket_status' && succeeded('Lookup Ticket Status')) {\n  status = 'probably_resolved'; reason = 'ticket_information_provided'; confidence = 0.95; needFollowup = false;\n} else if (succeeded('RAG Questions Info') && ['general_question','product_question','delivery_question','compatibility_question','payment_question'].includes(intent)) {\n  status = 'probably_resolved'; reason = 'knowledge_answer_provided'; confidence = Math.max(intentConfidence, 0.8); needFollowup = false;\n} else if (called('Cancel Tool') || called('Change Address') || called('Submit Approval Request')) {\n  status = 'unknown'; reason = 'business_action_not_confirmed'; confidence = 0.2; needFollowup = true;\n} else if (called('Email Verification')) {\n  status = 'unknown'; reason = 'verification_code_delivery_not_confirmed'; confidence = 0.2; needFollowup = true;\n} else if (called('Lookup Order')) {\n  status = 'unknown'; reason = 'order_lookup_used_as_intermediate_step'; confidence = 0.6; needFollowup = true;\n}\nreturn [{json:{resolution_status:status,resolution_reason:reason,confidence,need_followup:needFollowup,intent,intent_confidence:intentConfidence,tools_used:executions.map(x=>x.tool).join(', '),verified_success:verificationSuccess,ticket_id:ticketId,closed_at:closedAt,ai_answer:String(result.answer ?? '')}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17200,
+        11632
+      ],
+      "id": "66d0df7b-3043-43d0-b53f-02cf796aa384",
+      "name": "Outcome Resolver",
+      "notesInFlow": false,
+      "notes": "Классифицирует результат взаимодействия на основе намерений агента и результатов аудита инструмента (например, решено, ожидающий клиент, ожидающий человек, неудача или неизвестно). Это аналитическая классификация"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Read-only status lookup for tickets in Supabase. Only tickets belonging to the current session or to a recently verified email are returned. Inputs: ticket_code (optional), email (optional). If no rows are returned, tell user the ticket is unavailable or verification is required. Do not use this tool to change records.",
+        "operation": "executeQuery",
+        "query": "WITH p AS (\n SELECT nullif(trim($1::jsonb->>'customer_key'),'') AS customer_key,\n        nullif(trim($1::jsonb->>'ticket_code'),'') AS ticket_code,\n        nullif(lower(trim($1::jsonb->>'email')),'') AS requested_email\n), verified AS (\n SELECT lower(v.verified_email) AS email\n FROM public.verification_sessions v CROSS JOIN p\n WHERE v.customer_key = p.customer_key\n   AND v.verified_status IS TRUE AND v.verified_until > NOW()\n)\nSELECT t.ticket_code, t.status, t.type, t.created_at, t.updated_at\nFROM public.support_tickets t CROSS JOIN p\nWHERE (\n  p.ticket_code IS NOT NULL AND t.ticket_code = p.ticket_code\n  AND (t.conversation_id = p.customer_key OR EXISTS (\n     SELECT 1 FROM verified v WHERE v.email = lower(t.email)\n  ))\n) OR (\n  p.ticket_code IS NULL AND EXISTS (\n    SELECT 1 FROM verified v\n    WHERE v.email = lower(t.email)\n      AND (p.requested_email IS NULL OR p.requested_email = v.email)\n  )\n)\nORDER BY t.updated_at DESC LIMIT 10;",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify({customer_key: $('Message Edit').first().json.customer_key, ticket_code: $fromAI('ticket_code', 'Known ticket reference, or empty string', 'string') || '', email: $fromAI('email', 'Customer email, or empty string', 'string') || ''})] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.6,
+      "position": [
+        16560,
+        12288
+      ],
+      "id": "afec2887-d2c6-47f7-8e09-666e8af55c8f",
+      "name": "Lookup Ticket Status",
+      "notesInFlow": false,
+      "credentials": {
+        "postgres": {
+          "id": "skuEkkhOyf39xilr",
+          "name": "Supabase SupportAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "unitparts-ai-support-demo",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        15248,
+        11920
+      ],
+      "id": "0fa3a783-1e87-4db7-bdc2-98aa5868b1dc",
+      "name": "Web Chat Gateway",
+      "webhookId": "41fa821c-9fc2-4a50-aeaf-7a84192266ea",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cb7c4321-0936-4bcc-a3f1-3235e8479473",
+              "name": "channel",
+              "value": "={{ $json.request_context?.channel ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "20c7c960-1c07-4bb8-b7e4-aa1d469b99c4",
+              "name": "chat_ID",
+              "value": "={{ $json.request_context?.chat_ID ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "045decbe-62c7-4974-8851-8487021f0947",
+              "name": "customer_key",
+              "value": "={{ $json.request_context?.customer_key ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "aa91f3bc-2f75-4099-8358-b0cf0013bb41",
+              "name": "external_chat_id",
+              "value": "={{ $json.request_context?.external_chat_id ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "c322cc3d-f931-4aab-8c41-3a4a6cf85e3d",
+              "name": "telegram_chat_id",
+              "value": "={{ $json.request_context?.telegram_chat_id ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "acbd913a-50ca-480b-82be-2b8ca0276a54",
+              "name": "Text",
+              "value": "={{ $json.request_context?.Text ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "af53277c-ec7c-4139-bcfc-f2bf3dcdaded",
+              "name": "Version",
+              "value": "={{ $json.request_context?.Version ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "7f4fc275-3e92-4c22-80c4-c7622076358f",
+              "name": "Model",
+              "value": "={{ $json.request_context?.Model ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "eb89a78d-9bdd-4bb1-b935-e14856c7f2ab",
+              "name": "source_event_id",
+              "value": "={{ $json.request_context?.source_event_id ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "e9b498a3-9aa2-4392-8baa-7f07f6322e67",
+              "name": "request_started_at_ms",
+              "value": "={{ $json.request_context?.request_started_at_ms ?? null }}",
+              "type": "number"
+            },
+            {
+              "id": "08a154cd-2e03-4b51-a608-c66edba3dae2",
+              "name": "has_image",
+              "value": "={{ $json.request_context?.has_image ?? null }}",
+              "type": "boolean"
+            },
+            {
+              "id": "e61a81da-6c41-4c03-b44a-692ab3cc60d1",
+              "name": "verification_status",
+              "value": "={{ $json.verified_status === true && $json.verified_until && new Date($json.verified_until).getTime() > Date.now() ? 'verified' : 'not_verified' }}",
+              "type": "string"
+            },
+            {
+              "id": "a03c6c40-0c20-42c9-b270-dc84119caf38",
+              "name": "verified_email",
+              "value": "={{ $json.verified_status === true && $json.verified_until && new Date($json.verified_until).getTime() > Date.now() ? $json.verified_email : null }}",
+              "type": "string"
+            },
+            {
+              "id": "f129d4de-d3eb-434c-8b3f-cf3e715b7845",
+              "name": "verified_until",
+              "value": "={{ $json.verified_status === true && $json.verified_until && new Date($json.verified_until).getTime() > Date.now() ? $json.verified_until : null }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a6b5dd17-facc-4a35-a875-d5d3f3f7003f",
+      "name": "Message Edit",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        15952,
+        11920
+      ],
+      "notesInFlow": false,
+      "notes": "отсюда будут брать значения следующие ноды"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {success:true, answer: $('AI Agent').first().json.output?.answer ?? 'Request processed'} }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        16944,
+        11504
+      ],
+      "id": "61af68b7-6284-49cc-9cc4-3e1115bcabc9",
+      "name": "Text Message",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 4000,
+      "alwaysOutputData": true,
+      "notesInFlow": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {success:false, answer:'The assistant is temporarily unavailable. Please try again or contact support.',error_code:'AI_failed'} }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        16944,
+        11920
+      ],
+      "id": "30e7120c-df8f-4639-b750-653b833bae6b",
+      "name": "Error Message",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "maxTries": 2,
+      "alwaysOutputData": true,
+      "notesInFlow": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## Телеграмм запуск",
+        "height": 256,
+        "width": 768,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        14432,
+        11552
+      ],
+      "id": "068444d0-5f96-471c-853a-387f182dffae",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Support AI\n## Общается с пользователем, определяет его намерения. Имеет RAG для ответов на самые популярные запросы компаний и всю нужную информацию для пользователя. Он способен не только видеть статусы и местонахождения ордеров но и взаимодействовать с ними - отмена, смена адреса, готовые запросы на возврат (читать Tools снизу). Отправляет жалобы пользователей. Впереди ведется статистика",
+        "height": 480,
+        "width": 320
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        16080,
+        11424
+      ],
+      "id": "5ad086ca-5105-43b8-b00a-679dd28626ad",
+      "name": "Sticky Note 1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e41f1c17-0b72-4d43-ad01-f3f618da39cd",
+              "leftValue": "={{ $json.security.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8ac7211a-c31c-4589-92da-953a0040ea5a",
+      "name": "Telegram Request Gate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        14832,
+        11632
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "8ca2c749-2c49-4926-b68c-cbf48810e988",
+                    "leftValue": "={{ $('Message Edit').first().json.channel }}",
+                    "rightValue": "web",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "web"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "81452544-f42d-4d60-9309-402e792c272b",
+                    "leftValue": "={{ $('Message Edit').first().json.channel }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "telegram"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "3507c896-f7ce-4102-bcdf-dd9e67a5c274",
+      "name": "Success Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        16768,
+        11632
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "65355577-fd2b-495a-b076-2e790a632421",
+                    "leftValue": "={{ $('Message Edit').first().json.channel }}",
+                    "rightValue": "web",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "web"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "77f9fff9-c870-4d3e-b97c-7edbf00633c5",
+                    "leftValue": "={{ $('Message Edit').first().json.channel }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "telegram"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "9ff829d9-41ba-4437-9446-d62cc9856fc5",
+      "name": "Error Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        16768,
+        11920
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Triggers').first().json.message.chat.id }}",
+        "text": "={{ $('Security Precheck 1').first().json.security.decision }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "fe41cf04-046a-4a76-90d5-70a06e64f1bd",
+      "name": "Telegram Reject",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        15040,
+        11648
+      ],
+      "webhookId": "559294bd-c378-4652-b00c-9b07fe95fa5c",
+      "notesInFlow": false,
+      "credentials": {
+        "telegramApi": {
+          "id": "YoH2AugSMLq68TN8",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Message Edit').first().json.telegram_chat_id }}",
+        "text": "={{ $('AI Agent').first().json.output?.answer ?? 'Your request was processed.' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "ecefe437-45b7-41d4-8937-07df75789d72",
+      "name": "Telegram Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        16944,
+        11632
+      ],
+      "webhookId": "a21e1374-4d26-488a-8d4b-6502a10b3d11",
+      "notesInFlow": false,
+      "credentials": {
+        "telegramApi": {
+          "id": "YoH2AugSMLq68TN8",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Message Edit').first().json.telegram_chat_id }}",
+        "text": "The assistant is temporarily unavailable. Please try again or contact support.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "54d5d0f7-220c-4601-b1a0-727da6d09de1",
+      "name": "Telegram Error",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        16944,
+        12064
+      ],
+      "webhookId": "ee5a1c21-c743-4bff-ab8d-2bc7a009da7c",
+      "notesInFlow": false,
+      "credentials": {
+        "telegramApi": {
+          "id": "YoH2AugSMLq68TN8",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f2f32b38-9920-4b71-a65b-b0adddbdba20",
+              "name": "conversation_id",
+              "value": "={{ String($('Message Edit').first().json.customer_key) }}",
+              "type": "string"
+            },
+            {
+              "id": "d9f9921f-76b3-41d4-9cda-3322d8e6ea91",
+              "name": "channel",
+              "value": "={{ $('Message Edit').first().json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "342712d6-4352-4f00-8b6c-b57ef578cc20",
+              "name": "external_chat_id",
+              "value": "={{ String($('Message Edit').first().json.external_chat_id ?? '') }}",
+              "type": "string"
+            },
+            {
+              "id": "1c749d67-b83e-42a5-90a6-e557c0e23e56",
+              "name": "contact_email",
+              "value": "={{ $('Message Edit').first().json.verification_status === 'verified' ? $('Message Edit').first().json.verified_email : null }}",
+              "type": "string"
+            },
+            {
+              "id": "d3c18e3d-cb78-4974-9337-b0f4a393c1c0",
+              "name": "conversation_status",
+              "value": "={{ (() => { const s=(['resolved','probably_resolved'].includes($json.resolution_status) && $('Tool Audit').first().json.tool_audit?.has_tool_failure === true ? 'failed' : (['resolved','probably_resolved','waiting_customer','waiting_human','unknown'].includes($json.resolution_status) ? $json.resolution_status : 'unknown')); return s==='resolved'?'closed':s==='waiting_human'?'waiting_human':s==='waiting_customer'?'waiting_customer':'open'; })() }}",
+              "type": "string"
+            },
+            {
+              "id": "e5d1bd27-e7d9-402e-85ba-7e7bcdbbf358",
+              "name": "source_event_id",
+              "value": "={{ $('Message Edit').first().json.source_event_id != null ? String($('Message Edit').first().json.source_event_id) : null }}",
+              "type": "string"
+            },
+            {
+              "id": "e8da6180-079b-40dd-bd05-79e28f2f7b1d",
+              "name": "user_text",
+              "value": "={{ (() => { const t=String($('Message Edit').first().json.Text ?? ''); return /^\\s*\\d{4,8}\\s*$/.test(t) ? '[REDACTED OTP]' : t.slice(0,20000); })() }}",
+              "type": "string"
+            },
+            {
+              "id": "945eb6a0-aeeb-4e69-a3cd-0eb977d2a515",
+              "name": "ai_answer",
+              "value": "={{ String($('AI Agent').first().json.output?.answer ?? '').slice(0,10000) }}",
+              "type": "string"
+            },
+            {
+              "id": "290393f5-9e1e-4403-9938-e0ecf8b91fcf",
+              "name": "success",
+              "value": "={{ !($('Tool Audit').first().json.tool_audit?.has_tool_failure === true) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "d814313c-685c-4fa0-afa5-163f2c55fe64",
+              "name": "technical_error",
+              "value": "={{ $('Tool Audit').first().json.tool_audit?.has_technical_tool_error === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "c7922237-8ffd-46e4-8977-5d5f03a391ff",
+              "name": "has_tool_failure",
+              "value": "={{ $('Tool Audit').first().json.tool_audit?.has_tool_failure === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "6a9e40c9-1e10-4ca8-9888-301bc9d6bbc4",
+              "name": "has_image",
+              "value": "={{ $('Message Edit').first().json.has_image === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "d5d5ad90-52c9-4a81-a97c-3bb84226da4d",
+              "name": "response_ms",
+              "value": "={{ (() => { const ms=Number($('Message Edit').first().json.request_started_at_ms); return Number.isFinite(ms) ? Math.max(0, Date.now()-ms) : null; })() }}",
+              "type": "number"
+            },
+            {
+              "id": "510d0d7b-5c2b-4a75-85c4-3cd6f8cece74",
+              "name": "intent",
+              "value": "={{ $('AI Agent').first().json.output?.intent ?? $json.intent ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "c2679b09-2cf9-46e3-bfe0-d3593b3254d8",
+              "name": "intent_confidence",
+              "value": "={{ (() => { const n=Number($('AI Agent').first().json.output?.intent_confidence ?? $json.intent_confidence); return Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : null; })() }}",
+              "type": "number"
+            },
+            {
+              "id": "ebf8965e-3cd6-4c76-b9ef-2e5de69d7b4c",
+              "name": "verified_email",
+              "value": "={{ $('Message Edit').first().json.verification_status === 'verified' ? $('Message Edit').first().json.verified_email : null }}",
+              "type": "string"
+            },
+            {
+              "id": "8408ae73-1ac5-41e4-8218-73e2e017d31a",
+              "name": "model",
+              "value": "={{ $('Message Edit').first().json.Model ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "9b6d2fbb-b413-4954-bdb7-0185b9d6f5f8",
+              "name": "bot_version",
+              "value": "={{ $('Message Edit').first().json.Version ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "94bbe3cb-a6a4-4983-b1b6-783245e6df47",
+              "name": "tool_trace",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).map(t => ({tool:String(t.tool || 'unknown'),success:t.success === true,failed:t.failed === true,error_type:t.error_type || null,error_code:t.error_code || null})) }}",
+              "type": "array"
+            },
+            {
+              "id": "1de269f0-2a7e-435d-a3e9-d362929f10aa",
+              "name": "tool_errors",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).filter(t => t.failed === true).map(t => ({tool:String(t.tool || 'unknown'),success:t.success === true,failed:t.failed === true,error_type:t.error_type || null,error_code:t.error_code || null})) }}",
+              "type": "array"
+            },
+            {
+              "id": "487f487a-385e-49b9-8b0f-9e63721969c2",
+              "name": "error_message",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).some(t => t.failed === true) ? 'One or more tool calls failed' : null }}",
+              "type": "string"
+            },
+            {
+              "id": "0cf21ec3-dfaa-4e41-9167-bcb2787887d9",
+              "name": "resolution_status",
+              "value": "={{ (['resolved','probably_resolved'].includes($json.resolution_status) && $('Tool Audit').first().json.tool_audit?.has_tool_failure === true ? 'failed' : (['resolved','probably_resolved','waiting_customer','waiting_human','unknown'].includes($json.resolution_status) ? $json.resolution_status : 'unknown')) }}",
+              "type": "string"
+            },
+            {
+              "id": "7877539e-d8b4-4398-9ce4-2ab0f3e3bd8d",
+              "name": "resolution_reason",
+              "value": "={{ $('Tool Audit').first().json.tool_audit?.has_tool_failure === true && ['resolved','probably_resolved'].includes($json.resolution_status) ? 'tool_failure' : ($json.resolution_reason ?? null) }}",
+              "type": "string"
+            },
+            {
+              "id": "4a96cf7c-19e5-43c1-949c-e8221b629f44",
+              "name": "confidence",
+              "value": "={{ (() => { if ((['resolved','probably_resolved'].includes($json.resolution_status) && $('Tool Audit').first().json.tool_audit?.has_tool_failure === true ? 'failed' : (['resolved','probably_resolved','waiting_customer','waiting_human','unknown'].includes($json.resolution_status) ? $json.resolution_status : 'unknown')) === 'failed') return 0; const n=Number($json.confidence); return Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : null; })() }}",
+              "type": "number"
+            },
+            {
+              "id": "cb51d71b-56c5-44ef-95d4-d6ad29b00625",
+              "name": "need_followup",
+              "value": "={{ ((['resolved','probably_resolved'].includes($json.resolution_status) && $('Tool Audit').first().json.tool_audit?.has_tool_failure === true ? 'failed' : (['resolved','probably_resolved','waiting_customer','waiting_human','unknown'].includes($json.resolution_status) ? $json.resolution_status : 'unknown')) === 'failed') ? true : ($json.need_followup === true) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "8059ada8-f578-40d6-bc0f-ef888cb3d6ed",
+              "name": "tools_used",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).map(t => String(t.tool || 'unknown')) }}",
+              "type": "array"
+            },
+            {
+              "id": "a9eba8da-c0d3-487d-a62e-f920863f704c",
+              "name": "ticket_code",
+              "value": "={{ $json.ticket_id ?? null }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "96258815-7937-4e39-a33b-ae83d39af2d0",
+      "name": "Prepare Success Record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        17408,
+        11632
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ed527fe5-65a3-48eb-be4a-ef307af3906b",
+              "name": "conversation_id",
+              "value": "={{ String($('Message Edit').first().json.customer_key) }}",
+              "type": "string"
+            },
+            {
+              "id": "114e5e1a-6cce-4bd9-b866-3eec15bea91d",
+              "name": "channel",
+              "value": "={{ $('Message Edit').first().json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "5c2e280e-11ce-4e8c-afcd-73596d394322",
+              "name": "external_chat_id",
+              "value": "={{ String($('Message Edit').first().json.external_chat_id ?? '') }}",
+              "type": "string"
+            },
+            {
+              "id": "979d6ca7-6410-45a0-aacb-f8096b935f14",
+              "name": "contact_email",
+              "value": "={{ $('Message Edit').first().json.verification_status === 'verified' ? $('Message Edit').first().json.verified_email : null }}",
+              "type": "string"
+            },
+            {
+              "id": "bb8a38f4-4540-4292-af74-75a0d08b067b",
+              "name": "conversation_status",
+              "value": "={{ (() => { const s='failed'; return s==='resolved'?'closed':s==='waiting_human'?'waiting_human':s==='waiting_customer'?'waiting_customer':'open'; })() }}",
+              "type": "string"
+            },
+            {
+              "id": "a0b8b326-e413-4589-8d15-a0293286e639",
+              "name": "source_event_id",
+              "value": "={{ $('Message Edit').first().json.source_event_id != null ? String($('Message Edit').first().json.source_event_id) : null }}",
+              "type": "string"
+            },
+            {
+              "id": "a0c223e9-6a11-4839-8293-3f441ed7197d",
+              "name": "user_text",
+              "value": "={{ (() => { const t=String($('Message Edit').first().json.Text ?? ''); return /^\\s*\\d{4,8}\\s*$/.test(t) ? '[REDACTED OTP]' : t.slice(0,20000); })() }}",
+              "type": "string"
+            },
+            {
+              "id": "70813930-3717-4982-83b6-48857e7ad6fa",
+              "name": "ai_answer",
+              "value": "={{ $('Tool Audit').first().json.agent_execution_failed === true ? null : ($('AI Agent').first().json.output?.answer ?? null) }}",
+              "type": "string"
+            },
+            {
+              "id": "d124833d-bf2a-43d6-82ed-25b1f26b1508",
+              "name": "success",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "40adf8ee-1fa7-4570-8a27-65e71261bf78",
+              "name": "technical_error",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "cac62140-24fc-46d5-8821-cfd3d509a660",
+              "name": "has_tool_failure",
+              "value": "={{ $('Tool Audit').first().json.tool_audit?.has_tool_failure === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "8a8491f5-20ac-4237-aefe-27dcd3f0d5d5",
+              "name": "has_image",
+              "value": "={{ $('Message Edit').first().json.has_image === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "8b1ed429-e0f2-4b51-80ab-8e343c6d6ae0",
+              "name": "response_ms",
+              "value": "={{ (() => { const ms=Number($('Message Edit').first().json.request_started_at_ms); return Number.isFinite(ms) ? Math.max(0, Date.now()-ms) : null; })() }}",
+              "type": "number"
+            },
+            {
+              "id": "5224c929-9b00-4946-bb37-5ea649c755cf",
+              "name": "intent",
+              "value": "={{ $('Tool Audit').first().json.agent_execution_failed === true ? null : ($('AI Agent').first().json.output?.intent ?? null) }}",
+              "type": "string"
+            },
+            {
+              "id": "6f651ca5-7e83-407e-8dbe-01fd3d615e5d",
+              "name": "intent_confidence",
+              "value": "={{ (() => { if ($('Tool Audit').first().json.agent_execution_failed === true) return null; const n=Number($('AI Agent').first().json.output?.intent_confidence); return Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : null; })() }}",
+              "type": "number"
+            },
+            {
+              "id": "b6c52d54-0460-4094-aff1-addaafcc7678",
+              "name": "verified_email",
+              "value": "={{ $('Message Edit').first().json.verification_status === 'verified' ? $('Message Edit').first().json.verified_email : null }}",
+              "type": "string"
+            },
+            {
+              "id": "08489de7-403d-4b67-95b5-d7f9d4ab2e9c",
+              "name": "model",
+              "value": "={{ $('Message Edit').first().json.Model ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "9ec2ea3d-f590-4e2e-9796-daab58b98808",
+              "name": "bot_version",
+              "value": "={{ $('Message Edit').first().json.Version ?? null }}",
+              "type": "string"
+            },
+            {
+              "id": "30a0a1a8-9899-4add-8251-5004eaa15ccf",
+              "name": "tool_trace",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).map(t => ({tool:String(t.tool || 'unknown'),success:t.success === true,failed:t.failed === true,error_type:t.error_type || null,error_code:t.error_code || null})) }}",
+              "type": "array"
+            },
+            {
+              "id": "d3ef23ef-cb2e-4e64-85be-c91a3aae7cb7",
+              "name": "tool_errors",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).filter(t => t.failed === true).map(t => ({tool:String(t.tool || 'unknown'),success:t.success === true,failed:t.failed === true,error_type:t.error_type || null,error_code:t.error_code || null})) }}",
+              "type": "array"
+            },
+            {
+              "id": "8fa13f52-c7a6-44d8-bdd1-5331b0969d58",
+              "name": "error_message",
+              "value": "={{ (() => { const e=$json.error; const m=typeof e==='string'?e:(e?.message ?? e?.description); return m ?? $('Tool Audit').first().json.error?.message ?? $('AI Agent').first().json.error?.message ?? $('AI Agent').first().json.message ?? 'Response delivery or AI execution failed'; })() }}",
+              "type": "string"
+            },
+            {
+              "id": "ede22628-5ca1-4894-8a23-7952c2d1ac2c",
+              "name": "resolution_status",
+              "value": "={{ 'failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "6607e17f-dbb3-4f6a-87ef-65c4f4500960",
+              "name": "resolution_reason",
+              "value": "={{ $('Tool Audit').first().json.agent_execution_failed === true ? 'ai_execution_failed' : 'reply_delivery_failed' }}",
+              "type": "string"
+            },
+            {
+              "id": "7092a80f-039f-41c2-b38d-9ed22101fc4c",
+              "name": "confidence",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "cf5c2d7b-7505-4119-8046-d583064e25d2",
+              "name": "need_followup",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "a1ca6c4c-cdac-4317-9ddd-8a8edfadbe35",
+              "name": "tools_used",
+              "value": "={{ ($('Tool Audit').first().json.tool_audit?.executions ?? []).map(t => String(t.tool || 'unknown')) }}",
+              "type": "array"
+            },
+            {
+              "id": "e8c9a612-0d49-4572-b498-7fb8adaa1068",
+              "name": "ticket_code",
+              "value": "={{ null }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8d0b14a7-8c67-48e7-b7d0-cb85ba174380",
+      "name": "Prepare Error Record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        17200,
+        11920
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- All related records are saved by a single SQL statement.\n-- $1 must be a JSON string from the preceding Prepare_*_Record node.\nWITH payload AS (\n SELECT $1::jsonb AS p\n), conversation AS (\n INSERT INTO public.support_conversations (\n   conversation_id,channel,external_chat_id,contact_email,status,last_intent,last_outcome,last_ticket_code,last_message_at,closed_at\n )\n SELECT p->>'conversation_id',p->>'channel',p->>'external_chat_id',\n        nullif(p->>'contact_email',''),p->>'conversation_status',\n        nullif(p->>'intent',''),p->>'resolution_status',nullif(p->>'ticket_code',''),NOW(),\n        CASE WHEN p->>'conversation_status'='closed' THEN NOW() ELSE NULL END\n FROM payload\n ON CONFLICT (conversation_id) DO UPDATE SET\n   channel=EXCLUDED.channel,\n   external_chat_id=EXCLUDED.external_chat_id,\n   contact_email=COALESCE(EXCLUDED.contact_email,public.support_conversations.contact_email),\n   status=EXCLUDED.status,last_intent=EXCLUDED.last_intent,last_outcome=EXCLUDED.last_outcome,\n   last_ticket_code=COALESCE(EXCLUDED.last_ticket_code, public.support_conversations.last_ticket_code),\n   last_message_at=NOW(),closed_at=EXCLUDED.closed_at\n RETURNING conversation_id\n), interaction AS (\n INSERT INTO public.support_interactions (\n   conversation_id,source_event_id,user_text,ai_answer,has_image,success,technical_error,\n   has_tool_failure,response_ms,intent,intent_confidence,verified_email,model,bot_version,\n   tool_trace,tool_errors,error_message\n )\n SELECT c.conversation_id,nullif(p->>'source_event_id',''),p->>'user_text',p->>'ai_answer',\n        coalesce((p->>'has_image')::boolean,false), (p->>'success')::boolean,\n        (p->>'technical_error')::boolean,(p->>'has_tool_failure')::boolean,\n        (p->>'response_ms')::integer,nullif(p->>'intent',''),\n        (p->>'intent_confidence')::numeric,nullif(p->>'verified_email',''),\n        nullif(p->>'model',''),nullif(p->>'bot_version',''),\n        coalesce(p->'tool_trace','[]'::jsonb),coalesce(p->'tool_errors','[]'::jsonb),\n        nullif(p->>'error_message','')\n FROM payload CROSS JOIN conversation c\n ON CONFLICT (conversation_id,source_event_id) WHERE source_event_id IS NOT NULL\n DO UPDATE SET\n    ai_answer=EXCLUDED.ai_answer,success=EXCLUDED.success,\n    technical_error=EXCLUDED.technical_error,has_tool_failure=EXCLUDED.has_tool_failure,\n    response_ms=EXCLUDED.response_ms,tool_trace=EXCLUDED.tool_trace,tool_errors=EXCLUDED.tool_errors,\n    error_message=EXCLUDED.error_message\n RETURNING interaction_id,conversation_id\n), customer_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'customer',p->>'user_text',nullif(p->>'source_event_id','')\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'user_text','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), assistant_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'assistant',p->>'ai_answer',\n        CASE WHEN nullif(p->>'source_event_id','') IS NOT NULL THEN (p->>'source_event_id') || ':assistant' ELSE NULL END\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'ai_answer','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), outcome AS (\n INSERT INTO public.conversation_outcomes (\n   interaction_id,conversation_id,intent,intent_confidence,resolution_status,\n   resolution_reason,confidence,need_followup,tools_used,bot_version,ticket_id\n )\n SELECT i.interaction_id,i.conversation_id,nullif(p->>'intent',''),(p->>'intent_confidence')::numeric,\n        p->>'resolution_status',nullif(p->>'resolution_reason',''),(p->>'confidence')::numeric,\n        (p->>'need_followup')::boolean,\n        ARRAY(SELECT jsonb_array_elements_text(coalesce(p->'tools_used','[]'::jsonb))),\n        nullif(p->>'bot_version',''),\n        (SELECT t.id FROM public.support_tickets t WHERE t.ticket_code = nullif(p->>'ticket_code','') LIMIT 1)\n FROM payload CROSS JOIN interaction i\n ON CONFLICT (interaction_id) DO UPDATE SET\n   resolution_status=EXCLUDED.resolution_status,resolution_reason=EXCLUDED.resolution_reason,\n   confidence=EXCLUDED.confidence,need_followup=EXCLUDED.need_followup,\n   tools_used=EXCLUDED.tools_used,ticket_id=COALESCE(EXCLUDED.ticket_id,public.conversation_outcomes.ticket_id)\n RETURNING id\n)\nSELECT i.interaction_id,i.conversation_id,\n (SELECT count(*) FROM customer_message) AS new_customer_messages,\n (SELECT count(*) FROM assistant_message) AS new_assistant_messages,\n (SELECT count(*) FROM outcome) AS outcome_written,\n TRUE AS stored\nFROM interaction i;",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "id": "79657547-327c-48fe-bd08-5fba0b4077a3",
+      "name": "Supabase Save Success",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        17616,
+        11632
+      ],
+      "notesInFlow": false,
+      "credentials": {
+        "postgres": {
+          "id": "skuEkkhOyf39xilr",
+          "name": "Supabase SupportAI"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- All related records are saved by a single SQL statement.\n-- $1 must be a JSON string from the preceding Prepare_*_Record node.\nWITH payload AS (\n SELECT $1::jsonb AS p\n), conversation AS (\n INSERT INTO public.support_conversations (\n   conversation_id,channel,external_chat_id,contact_email,status,last_intent,last_outcome,last_ticket_code,last_message_at,closed_at\n )\n SELECT p->>'conversation_id',p->>'channel',p->>'external_chat_id',\n        nullif(p->>'contact_email',''),p->>'conversation_status',\n        nullif(p->>'intent',''),p->>'resolution_status',nullif(p->>'ticket_code',''),NOW(),\n        CASE WHEN p->>'conversation_status'='closed' THEN NOW() ELSE NULL END\n FROM payload\n ON CONFLICT (conversation_id) DO UPDATE SET\n   channel=EXCLUDED.channel,\n   external_chat_id=EXCLUDED.external_chat_id,\n   contact_email=COALESCE(EXCLUDED.contact_email,public.support_conversations.contact_email),\n   status=EXCLUDED.status,last_intent=EXCLUDED.last_intent,last_outcome=EXCLUDED.last_outcome,\n   last_ticket_code=COALESCE(EXCLUDED.last_ticket_code, public.support_conversations.last_ticket_code),\n   last_message_at=NOW(),closed_at=EXCLUDED.closed_at\n RETURNING conversation_id\n), interaction AS (\n INSERT INTO public.support_interactions (\n   conversation_id,source_event_id,user_text,ai_answer,has_image,success,technical_error,\n   has_tool_failure,response_ms,intent,intent_confidence,verified_email,model,bot_version,\n   tool_trace,tool_errors,error_message\n )\n SELECT c.conversation_id,nullif(p->>'source_event_id',''),p->>'user_text',p->>'ai_answer',\n        coalesce((p->>'has_image')::boolean,false), (p->>'success')::boolean,\n        (p->>'technical_error')::boolean,(p->>'has_tool_failure')::boolean,\n        (p->>'response_ms')::integer,nullif(p->>'intent',''),\n        (p->>'intent_confidence')::numeric,nullif(p->>'verified_email',''),\n        nullif(p->>'model',''),nullif(p->>'bot_version',''),\n        coalesce(p->'tool_trace','[]'::jsonb),coalesce(p->'tool_errors','[]'::jsonb),\n        nullif(p->>'error_message','')\n FROM payload CROSS JOIN conversation c\n ON CONFLICT (conversation_id,source_event_id) WHERE source_event_id IS NOT NULL\n DO UPDATE SET\n    ai_answer=EXCLUDED.ai_answer,success=EXCLUDED.success,\n    technical_error=EXCLUDED.technical_error,has_tool_failure=EXCLUDED.has_tool_failure,\n    response_ms=EXCLUDED.response_ms,tool_trace=EXCLUDED.tool_trace,tool_errors=EXCLUDED.tool_errors,\n    error_message=EXCLUDED.error_message\n RETURNING interaction_id,conversation_id\n), customer_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'customer',p->>'user_text',nullif(p->>'source_event_id','')\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'user_text','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), assistant_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'assistant',p->>'ai_answer',\n        CASE WHEN nullif(p->>'source_event_id','') IS NOT NULL THEN (p->>'source_event_id') || ':assistant' ELSE NULL END\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'ai_answer','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), outcome AS (\n INSERT INTO public.conversation_outcomes (\n   interaction_id,conversation_id,intent,intent_confidence,resolution_status,\n   resolution_reason,confidence,need_followup,tools_used,bot_version,ticket_id\n )\n SELECT i.interaction_id,i.conversation_id,nullif(p->>'intent',''),(p->>'intent_confidence')::numeric,\n        p->>'resolution_status',nullif(p->>'resolution_reason',''),(p->>'confidence')::numeric,\n        (p->>'need_followup')::boolean,\n        ARRAY(SELECT jsonb_array_elements_text(coalesce(p->'tools_used','[]'::jsonb))),\n        nullif(p->>'bot_version',''),\n        (SELECT t.id FROM public.support_tickets t WHERE t.ticket_code = nullif(p->>'ticket_code','') LIMIT 1)\n FROM payload CROSS JOIN interaction i\n ON CONFLICT (interaction_id) DO UPDATE SET\n   resolution_status=EXCLUDED.resolution_status,resolution_reason=EXCLUDED.resolution_reason,\n   confidence=EXCLUDED.confidence,need_followup=EXCLUDED.need_followup,\n   tools_used=EXCLUDED.tools_used,ticket_id=COALESCE(EXCLUDED.ticket_id,public.conversation_outcomes.ticket_id)\n RETURNING id\n)\nSELECT i.interaction_id,i.conversation_id,\n (SELECT count(*) FROM customer_message) AS new_customer_messages,\n (SELECT count(*) FROM assistant_message) AS new_assistant_messages,\n (SELECT count(*) FROM outcome) AS outcome_written,\n TRUE AS stored\nFROM interaction i;",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "id": "4c5991a1-abb7-4624-8945-c4c40a78bb61",
+      "name": "Supabase Save Error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        17616,
+        11920
+      ],
+      "notesInFlow": false,
+      "credentials": {
+        "postgres": {
+          "id": "skuEkkhOyf39xilr",
+          "name": "Supabase SupportAI"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {success:false,answer:$('Security Precheck').first().json.security.decision,error_code:$('Security Precheck').first().json.security.error_code} }}",
+        "options": {
+          "responseCode": "={{ $('Security Precheck').first().json.security.error_code === 'message_too_long' ? 413 : $('Security Precheck').first().json.security.error_code === 'rate_limited' ? 429 : 400 }}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        15776,
+        12064
+      ],
+      "id": "da493875-dda6-4b7a-9845-4a0fa91b2319",
+      "name": "Issues Respond",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "9153f25b-65c1-4d30-a509-3dfe5b84ad74",
+              "leftValue": "={{ $json.security.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b6d3bc2b-7042-48f9-bb3d-e1beccbcbf35",
+      "name": "No Issues?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        15600,
+        11920
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "9d4c77a9-654e-4083-a1b2-e5f2b7163b1b",
+              "leftValue": "={{ $json.agent_execution_failed }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6a999898-278c-499d-9eb9-1b0cf9493617",
+      "name": "Success?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        16608,
+        11920
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "description": "Identity tool: send or verify an email OTP. Operation mode must be exactly 'send' or 'verify'. \nUse 'send' with a user-provided email and an empty code_entered. It returns success=true and code_sent=true ONLY after Gmail confirms sending and Supabase marks the challenge sent. \nUse 'verify' with the six-digit code provided by the user; email may be blank. Success=true AND verified=true in verify mode means the code was valid. \nNever invent codes. Never disclose internal OTP. For a failed operation, report reason without claiming success. \nDo NOT call if system verification_status=verified.",
+        "workflowId": {
+          "__rl": true,
+          "value": "K9fgyANMimPUQYpN",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/K9fgyANMimPUQYpN",
+          "cachedResultName": "UN Tool - Email Verification"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "customer_key": "={{ $json.customer_key }}",
+            "email": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('email', ``, 'string') }}",
+            "mode": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('mode', ``, 'string') }}",
+            "code_entered": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('code_entered', ``, 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "customer_key",
+              "displayName": "customer_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "code_entered",
+              "displayName": "code_entered",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        15584,
+        12288
+      ],
+      "id": "35774849-bfdf-4319-9363-25c53cb5f66a",
+      "name": "Email Verification",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "content": "## проверка на корректность сообщения. Не слишком ли оно длинное? не спамит ли пользователь сообщениями?",
+        "height": 176,
+        "width": 272
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        15424,
+        11728
+      ],
+      "id": "939bbec5-4c76-4a42-aaf4-6e36ce9d094e",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## Нода читает из базы данных верифицированность пользователя",
+        "height": 176,
+        "width": 272
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        15776,
+        11728
+      ],
+      "id": "3b7831af-91d4-4568-b6df-2c0f1531931b",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "## Tool для верефикации пользователя прямо через чат. AI присылает данную ему почту, куда приходит 6-значный код. AI не знает этот код, он хранится только в базе. Tool работает так же в режиме проверки кода что прислал пользователь",
+        "height": 416,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        15520,
+        12416
+      ],
+      "id": "ddfb3c9f-7c47-4163-84af-52d08e805cbe",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "## Работает только при верефированном пользователе. Отменяет заказ выбранных ордеров. внутри много code проверок безопасности действия.",
+        "height": 320,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        16000,
+        12416
+      ],
+      "id": "89eb7b73-fb78-4262-9b0f-745c3f37b717",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "## Тоже работает только при верефицированном пользователе. Меняет адрес для всех выбранных ордеров. Крайне схожа с Cancel Tool",
+        "height": 256,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        16240,
+        12416
+      ],
+      "id": "3ebe2b14-1d48-4b84-8102-3c97d94468e7",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "## Нужна для получение полного статуса ордера(ов). Tool так же говорит возможные действия с ордерами (проверка безопасности в action  tools это перепроверит) . Можно вызвать и для пользователя-гостя, но только если он укажет номер его ордера и привязанного к нему Email. Tool может по верефицированной почте увидеть все ее ордера.",
+        "height": 576,
+        "width": 208
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        15760,
+        12416
+      ],
+      "id": "0c99984f-0f22-4d32-8696-0abdc870ea27",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "## Три Tool. Правый нужен для репорта от пользователя или AI об ошибке или жалобе. можно и  для не верефицированного пользователя (только раз) . AI не будет принимать абсурдные жалобы.\n\n## По середине Tool для полноценного запроса о действии для человека, с которым AI не справится автоматически. Например оформить Refund (возврат) запрос или особо специфические запросы вроде смены адреса на другую страну.\n\n## Tool слева позволяет посмотреть состояние запроса отправленного предыдущим Tool. это можно сделать введя для AI почту или ID обращения.",
+        "height": 528,
+        "width": 400
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        16560,
+        12416
+      ],
+      "id": "fd6f6016-f63b-4eaf-ba9f-7e7a619418f6",
+      "name": "Sticky Note7"
+    },
+    {
+      "parameters": {
+        "content": "## Имеется Телеграм версия вызова AI",
+        "height": 112
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        16880,
+        11792
+      ],
+      "id": "b17eaa54-911a-416d-9fb5-71145e4549d7",
+      "name": "Sticky Note8"
+    },
+    {
+      "parameters": {
+        "content": "## Все удачные запуски сохраняются в базу данных. Для статистики возможных успешных обращений так же определяется намерение пользователя и что произошло. \n\n## При появлении ошибок когда пользователь не получил ответ, работает ветка ниже",
+        "height": 256,
+        "width": 512
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        17200,
+        11360
+      ],
+      "id": "7cec31b7-80c8-4d65-82ae-8890a30eb4b6",
+      "name": "Sticky Note9"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {
+          "download": true,
+          "imageSize": "extraLarge"
+        }
+      },
+      "id": "0403bb2b-80b4-415d-a409-00668894f0a3",
+      "name": "Telegram Triggers",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        14480,
+        11632
+      ],
+      "webhookId": "d2ca885f-71ef-4062-b2bb-2fc32a2cd8c8",
+      "notesInFlow": false,
+      "credentials": {
+        "telegramApi": {
+          "id": "YoH2AugSMLq68TN8",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Code нода считает все выполненные Tool и успешность их вызова. Нужно для статистики и intent",
+        "height": 192,
+        "width": 272
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        16432,
+        11712
+      ],
+      "id": "76a8e003-6d04-4591-9690-4bf927e360e7",
+      "name": "Sticky Note10"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b"
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOllama",
+      "typeVersion": 1,
+      "position": [
+        17056,
+        12448
+      ],
+      "id": "b2a1d20b-1dc8-4ef9-a939-fb4d2a92bd6d",
+      "name": "Embeddings Ollama",
+      "credentials": {
+        "ollamaApi": {
+          "id": "GDRww5EeLpSg43Cm",
+          "name": "Ollama account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "RAG Questions Info": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Chat Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Tool Audit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tool Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Security Precheck": {
+      "main": [
+        [
+          {
+            "node": "No Issues?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Security Precheck 1": {
+      "main": [
+        [
+          {
+            "node": "Telegram Request Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Verification State": {
+      "main": [
+        [
+          {
+            "node": "Message Edit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Order": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change Address": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit Approval Request": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Staff Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool Audit": {
+      "main": [
+        [
+          {
+            "node": "Success?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outcome Resolver": {
+      "main": [
+        [
+          {
+            "node": "Prepare Success Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Ticket Status": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Web Chat Gateway": {
+      "main": [
+        [
+          {
+            "node": "Security Precheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message Edit": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Text Message": {
+      "main": [
+        [
+          {
+            "node": "Outcome Resolver",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Message": {
+      "main": [
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Request Gate": {
+      "main": [
+        [
+          {
+            "node": "Load Verification State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Success Channel": {
+      "main": [
+        [
+          {
+            "node": "Text Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Channel": {
+      "main": [
+        [
+          {
+            "node": "Error Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Reply": {
+      "main": [
+        [
+          {
+            "node": "Outcome Resolver",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Error": {
+      "main": [
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Success Record": {
+      "main": [
+        [
+          {
+            "node": "Supabase Save Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Error Record": {
+      "main": [
+        [
+          {
+            "node": "Supabase Save Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Issues?": {
+      "main": [
+        [
+          {
+            "node": "Load Verification State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Issues Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Success?": {
+      "main": [
+        [
+          {
+            "node": "Success Channel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Verification": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Triggers": {
+      "main": [
+        [
+          {
+            "node": "Security Precheck 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Ollama": {
+      "ai_embedding": [
+        [
+          {
+            "node": "RAG Questions Info",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "d237df0c-e252-450f-a44a-ecf5bd3992fc",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9f86c9b34b49cb2ed34c7b5df6c70c98fa36b3ec261d92bcd48b41c72a79e35a"
+  },
+  "nodeGroups": [],
+  "id": "fMwvaVCBtRjcTVlr",
+  "tags": []
+}
