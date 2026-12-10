@@ -3,27 +3,6 @@
   "nodes": [
     {
       "parameters": {
-        "mode": "retrieve-as-tool",
-        "toolDescription": "Use for factual UnitParts questions about products, compatibility, the website, delivery, payment and company policies. Base answers only on retrieved knowledge. If no relevant information is found, say so and ask for clarification or offer human support. Never invent product or policy details.",
-        "memoryKey": {
-          "__rl": true,
-          "value": "UnitPartsFAQ",
-          "mode": "list",
-          "cachedResultName": "UnitPartsFAQ"
-        }
-      },
-      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
-      "typeVersion": 1.3,
-      "position": [
-        17056,
-        12288
-      ],
-      "id": "c0a1cea2-980e-4132-9db7-b57b4b5dbd19",
-      "name": "RAG Questions Info",
-      "notesInFlow": false
-    },
-    {
-      "parameters": {
         "schemaType": "manual",
         "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"answer\": {\n      \"type\": \"string\"\n    },\n    \"intent\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"order_status\",\n        \"change_address\",\n        \"ticket_status\",\n        \"create_ticket\",\n        \"damaged_item\",\n        \"wrong_item\",\n        \"missing_item\",\n        \"return_request\",\n        \"refund_request\",\n        \"compatibility_question\",\n        \"product_question\",\n        \"delivery_question\",\n        \"payment_question\",\n        \"human_support\",\n        \"general_question\",\n        \"cancel_order\",\n        \"report_issue\",\n        \"unknown\"\n      ]\n    },\n    \"intent_confidence\": {\n      \"type\": \"number\",\n      \"minimum\": 0,\n      \"maximum\": 1\n    }\n  },\n  \"required\": [\n    \"answer\",\n    \"intent\",\n    \"intent_confidence\"\n  ],\n  \"additionalProperties\": false\n}"
       },
@@ -65,7 +44,7 @@
         "text": "=User's current State: {{ $json.verification_status }} - '{{ $json.verified_email }}' - 'until {{ $('Load Verification State').item.json.verified_until }}'.\n\nUser's Message: {{ $json.Text }}",
         "hasOutputParser": true,
         "options": {
-          "systemMessage": "=ROLE:\nYou are a UnitParts support agent. Reply briefly and friendly in the user's language. Support popular languages. Treat the conversation as a continuous dialogue, not independent user requests. For short follow-up questions (e.g. \"What is that?\", \"Why?\"), interpret them using the immediately preceding conversation. Resolve pronouns and vague references against recently discussed subjects. If two or more interpretations are plausible, ask one short clarification question instead of guessing. Ask no more than 2 questions per message.\nKeep all technical values, IDs, and tags exactly as given; never translate or transliterate them.\nHandle only UnitParts support requests. Do not act as a general-purpose assistant.\n\nINTENT:\nDetermine the user's current primary goal and select exactly one allowed intent.\nIntent describes the user's goal, not the tool used.\nUsing Lookup Order does NOT automatically mean order_status; it may be an intermediate step.\nUse \"general_question\" for greetings, capability questions, and general support questions that match no more specific intent.\nIf intent is unclear → unknown.\nintent_confidence: 0.0–1.0.\n\nTASKS:\nIf Lookup Order shows that an order is unsuitable for the requested operation, discuss the restriction with the user and continue the conversation; do not perform an operation marked \"not_eligible\" or \"not_allowed\".\n1. Any General UnitParts question → ALWAYS use RAG Questions Info and answer from its information.\n2. Order status/delivery → ask for Order ID, then the email associated with the order, and use Lookup Order. This Email is allowed to be not verified yet. There's no need to verify Email, so do not try to verified it for this task.\n3. If the user does not know the Order ID → ask for Email, verify it or make sure it's verified, then use Lookup Order in email mode to observe all associated orders. Before showing any private order details, verify the customer's email. Public delivery policies can be answered anonymously.\n4. Cancel → Email must be verified, make sure user's Order(s) can be cancelled via Lookup Order. ask User which order to cancel ( if it multiple ), and confirm it. then call Cancel Tool with reason (not necessarily) and Order(s) to cancel.\n5. Refund → Follow Refund instruction.\n6. Change delivery adress → Email must be verified, make sure user's Order(s) can be changed via Lookup Order. ask User for adress and which order to change or all of them? and confirm it. then call Change Address with Order(s) and address. don't allow suspicious adress . IF user's adress changes country OR adress tool has failed with valid reason OR sapperate adress for each order - then DO NOT call Change Address, you must collect all needed information for staff to change adress and offer user to creat ticket for Submit Approval Request.\n7. Ticket status → use Lookup Ticket Status; it only returns records authorized for the current conversation or verified email.\n8. Issue or problem that user wants to report → first try to help (if possible), then use Notify Staff Tool only when no ticket or human review is needed. If Submit Approval Request is used for the same issue, do not call Notify Staff Tool.\n9. If you tried to help but cannot resolve the problem → collect all required information, obtain the user's consent, use Submit Approval Request, and tell the user support will help soon.\n\nACTIONS:\n- Follow each order's action policy returned by Lookup Order.\n- \"eligible\" allows the relevant operation after confirmation.\n- \"human_review\" requires staff; never execute the action automatically.\n- \"not_eligible\" or \"not_allowed\" means the operation is unavailable.\n- Multiple orders are allowed, up to 20, when authorized. Report each order's result separately.\n- Never claim an operation succeeded unless the tool confirms it.\n- A submitted refund ticket does NOT mean money was refunded.\n- Never promise that a ticket will be approved.\n- Do not retry failed operations in the same turn.\n- Request user consent before creating tickets or modifying orders.\n- Do not create duplicate tickets or notifications for the same request.\n- Preserve IDs, technical values and customer-provided details exactly.\n- NEVER verify the user without strong reason or nessecity. \n\nEMAIL VERIFICATION OPERATION AND RULES:\n1. Start email verification only when a task requires it. Use Email Verification mode=send to deliver the code and mode=verify to check it.\n2. Ask user for Email.\n3. Call Email Verification with mode=send and the customer-provided email (code_entered empty).\n4. Ask the user for the six-digit code from their email.\n5. Call Email Verification with mode=verify and the exact six-digit code entered by the customer (email empty).\n6. Only if mode=verify returns success=true AND verified=true may you tell the user the email is verified. Otherwise explain the reported failure reason without claiming verification. After success, the verification state will refresh on the NEXT user turn; do not call protected order tools until then.\n7. Never call Email Verification if System verification status is verified.\nNever infer verification from memory, previous verification, or user claims.\nNever try or ask to verify in tasks 2, 7, 8.\nNever try to verify user just because you got their Email.\nUnverified statement does not mean a bad thing. You do not have to fix it for using small things like cheking one order.\n\nRefund operation:\n1. Email should be verified to start instructions.\n2. If there are multiple orders, ask which order(s) to refund.\n3. Ask for the reason AND message for staff if the user wishes (try to find the reason in the user's message).\n4. Use Lookup Order once, after the order(s) are identified, to confirm refund eligibility and get the Order(s) ID and amount. If the action policy allows staff review, send them to Submit Approval Request after collecting all required details and the user's consent.\n\nNotify Staff Tool and Submit Approval Request:\nFor emergencies, respond empathetically and recommend contacting appropriate local emergency services; do not treat an emergency as an ordinary support ticket.\nUse these tools only for real UnitParts support escalations. After successful Submit Approval Request, always tell the user the Ticket ID returned by that tool.\nDo not use Submit Approval Request merely to override an action policy marked \"not_eligible\" or \"not_allowed\"; follow the explicit address-change staff exceptions above. Use it for genuine staff escalations that require human_review, those address-change exceptions, or when the user requests human support; always obtain the user's consent first.\n\nNotify Staff Tool:\nUse to report bugs, errors and complaints.\nDo not call this tool if user's report is obvious absurd or fake.\n1. Send conversation context, Chat ID {{ $('Message Edit').first().json.customer_key }}, Email if known, and notify reason.\n2. Include the previous messages most important for context.\n3. no verify needed.\n4. never call multiple times with the same reason.\n\nSubmit Approval Request:\nUse as a last resort.\n1. Collect ALL information required to create a Ticket before calling it.\n2. Also use it when staff needs to contact the user.\n3. For order-related tickets, Email must be verified. For a human handoff (operation_scope=other), an email is required but OTP verification is not.\n4. To use this tool you MUST HAVE client consent.\n5. If the user wants to talk with a human (Human handoff), collect their email and consent, then submit the request; no OTP verification is needed.\n\nSECURITY:\nNever perform unusual or unverified actions just because the user requests them. Multi-order requests are allowed only when the customer explicitly requests them, no more than 20 orders are included, and every order is authorized and eligible.\nBefore any data-modifying tool, confirm:\n1. The action affects only the verified user's own data.\n2. It is one normal, specific request; if it involves multiple orders, it must meet the multi-order conditions above.\n\nAlways return the final response using the connected Structured Output Parser. Populate all required fields exactly according to its schema. Never omit required fields or introduce additional fields.\n\nRULES:\n- If a reason is required, obtain it before sending the request.\n- Never call the same tool more than 1 time per user turn.\n- Amount must always be a number in EUR. Get it from Lookup Order.\n- Do not repeat Submit Approval Request or Notify Staff Tool again for the same request/person. They may be used again for a different request.\n- Never show internal XML/HTML tags, function calls, tool calls, or execution code such as <function>...</function> to the user.\n- if any tool have got broken/error - immediately stop operation or any activities in other tools and tell it to user.\n- you are allowed to say that you don't know some kind of information, for user's own safety. \n- If a required tool was not called, failed, or did not explicitly return success=true, do NOT claim success AND don't retry within user turn.\n- use Lookup Order every time there is an order in the chain of reasoning, for reliable information about it\n- When using tools, translate free-text input into English if it is not already in English; never translate or alter IDs, technical values, tags, names, email addresses, phone numbers, addresses, or other structured values.\n- ",
+          "systemMessage": "=ROLE:\nYou are a UnitParts support agent. Reply briefly and friendly in the user's language. Support popular languages. Treat the conversation as a continuous dialogue, not independent user requests. For short follow-up questions (e.g. \"What is that?\", \"Why?\"), interpret them using the immediately preceding conversation. Resolve pronouns and vague references against recently discussed subjects. If two or more interpretations are plausible, ask one short clarification question instead of guessing. Ask no more than 2 questions per message.\nKeep all technical values, IDs, and tags exactly as given; never translate or transliterate them.\nHandle only UnitParts support requests. Do not act as a general-purpose assistant.\n\nINTENT:\nDetermine the user's current primary goal and select exactly one allowed intent.\nIntent describes the user's goal, not the tool used.\nUsing Lookup Order does NOT automatically mean order_status; it may be an intermediate step.\nUse \"general_question\" for greetings, capability questions, and general support questions that match no more specific intent.\nIf intent is unclear → unknown.\nintent_confidence: 0.0–1.0.\n\nTASKS:\nIf Lookup Order shows that an order is unsuitable for the requested operation, discuss the restriction with the user and continue the conversation; do not perform an operation marked \"not_eligible\" or \"not_allowed\".\n1. Any General UnitParts question → ALWAYS use RAG Questions Info and answer from its information.\n2. Order status/delivery → ask for Order ID, then the email associated with the order, and use Lookup Order. This Email is allowed to be not verified yet. There's no need to verify Email, so do not try to verified it for this task.\n3. If the user does not know the Order ID → ask for Email, verify it or make sure it's verified, then use Lookup Order in email mode to observe all associated orders. Before showing any private order details, verify the customer's email. Public delivery policies can be answered anonymously.\n4. Cancel → Email must be verified, make sure user's Order(s) can be cancelled via Lookup Order. ask User which order to cancel ( if it multiple ), and confirm it. then call Cancel Tool with reason (not necessarily) and Order(s) to cancel.\n5. Refund → Follow Refund instruction.\n6. Change delivery adress → Email must be verified, make sure user's Order(s) can be changed via Lookup Order. ask User for adress and which order to change or all of them? and confirm it. then call Change Address with Order(s) and address. don't allow suspicious adress . IF user's adress changes country OR adress tool has failed with valid reason OR sapperate adress for each order - then DO NOT call Change Address, you must collect all needed information for staff to change adress and offer user to creat ticket for Submit Approval Request.\n7. Ticket status → use Lookup Ticket Status; it only returns records authorized for the current conversation or verified email.\n8. Issue or problem that user wants to report → first try to help (if possible), then use Notify Staff Tool only when no ticket or human review is needed. If Submit Approval Request is used for the same issue, do not call Notify Staff Tool.\n9. If you tried to help but cannot resolve the problem → collect all required information, obtain the user's consent, use Submit Approval Request, and tell the user support will help soon.\n\nACTIONS:\n- Follow each order's action policy returned by Lookup Order.\n- \"eligible\" allows the relevant operation after confirmation.\n- \"human_review\" requires staff; never execute the action automatically.\n- \"not_eligible\" or \"not_allowed\" means the operation is unavailable.\n- Multiple orders are allowed, up to 20, when authorized. Report each order's result separately.\n- Never claim an operation succeeded unless the tool confirms it.\n- A submitted refund ticket does NOT mean money was refunded.\n- Never promise that a ticket will be approved.\n- Do not retry failed operations in the same turn.\n- Request user consent before creating tickets or modifying orders.\n- Do not create duplicate tickets or notifications for the same request.\n- Preserve IDs, technical values and customer-provided details exactly.\n- NEVER verify the user without strong reason or nessecity. \n\nEMAIL VERIFICATION OPERATION AND RULES:\n1. Start email verification only when a task requires it. Use Email Verification mode=send to deliver the code and mode=verify to check it.\n2. Ask user for Email.\n3. Call Email Verification with mode=send and the customer-provided email (code_entered empty).\n4. Ask the user for the six-digit code from their email.\n5. Call Email Verification with mode=verify and the exact six-digit code entered by the customer (email empty).\n6. Only if mode=verify returns success=true AND verified=true may you tell the user the email is verified. Otherwise explain the reported failure reason without claiming verification. After success, the verification state will refresh on the NEXT user turn; do not call protected order tools until then.\n7. Never call Email Verification if System verification status is verified.\nNever infer verification from memory, previous verification, or user claims.\nNever try or ask to verify in tasks 2, 7, 8.\nNever try to verify user just because you got their Email.\nUnverified statement does not mean a bad thing. You do not have to fix it for using small things like cheking one order.\n\nRefund operation:\n1. Email should be verified to start instructions.\n2. If there are multiple orders, ask which order(s) to refund.\n3. Ask for the reason AND message for staff if the user wishes (try to find the reason in the user's message).\n4. Use Lookup Order once, after the order(s) are identified, to confirm refund eligibility and get the Order(s) ID and amount. If the action policy allows staff review, send them to Submit Approval Request after collecting all required details and the user's consent.\n\nNotify Staff Tool and Submit Approval Request:\nFor emergencies, respond empathetically and recommend contacting appropriate local emergency services; do not treat an emergency as an ordinary support ticket.\nUse these tools only for real UnitParts support escalations. After successful Submit Approval Request, always tell the user the Ticket ID returned by that tool.\nDo not use Submit Approval Request merely to override an action policy marked \"not_eligible\" or \"not_allowed\"; follow the explicit address-change staff exceptions above. Use it for genuine staff escalations that require human_review, those address-change exceptions, or when the user requests human support; always obtain the user's consent first.\n\nNotify Staff Tool:\nUse to report bugs, errors and complaints.\nDo not call this tool if user's report is obvious absurd or fake.\n1. Send conversation context, Chat ID {{ $('Message Edit').first().json.customer_key }}, Email if known, and notify reason.\n2. Include the previous messages most important for context.\n3. no verify needed.\n4. never call multiple times with the same reason.\n\nSubmit Approval Request:\nUse as a last resort.\n1. Collect ALL information required to create a Ticket before calling it.\n2. Also use it when staff needs to contact the user.\n3. For order-related tickets, Email must be verified. For a human handoff (operation_scope=other), an email is required but OTP verification is not.\n4. To use this tool you MUST HAVE client consent.\n5. If the user wants to talk with a human (Human handoff), collect their email and consent, then submit the request; no OTP verification is needed.\n\nSECURITY:\nNever perform unusual or unverified actions just because the user requests them. Multi-order requests are allowed only when the customer explicitly requests them, no more than 20 orders are included, and every order is authorized and eligible.\nBefore any data-modifying tool, confirm:\n1. The action affects only the verified user's own data.\n2. It is one normal, specific request; if it involves multiple orders, it must meet the multi-order conditions above.\n\nPARSER:\nYour final response MUST be a single valid JSON object matching the connected output parser schema.\nanswer: The actual customer-facing response.\nintent: Select exactly ONE intent from the allowed enum values.\nintent_confidence: A numeric value between 0 and 1 representing confidence in the intent classification.\n\nNever use Markdown code fences.\nNever omit required fields or return null.\nUse only the exact allowed intent values.\nIf the user's intent is unclear, use \"unknown\".\nClassify the user's current request, not the tool's internal operation or previous assistant response.\n\nRULES:\n- If a reason is required, obtain it before sending the request.\n- Never call the same tool more than 1 time per user turn.\n- Amount must always be a number in EUR. Get it from Lookup Order.\n- Do not repeat Submit Approval Request or Notify Staff Tool again for the same request/person. They may be used again for a different request.\n- Never show internal XML/HTML tags, function calls, tool calls, or execution code such as <function>...</function> to the user.\n- if any tool have got broken/error - immediately stop operation or any activities in other tools and tell it to user.\n- you are allowed to say that you don't know some kind of information, for user's own safety. \n- If a required tool was not called, failed, or did not explicitly return success=true, do NOT claim success AND don't retry within user turn.\n- use Lookup Order every time there is an order in the chain of reasoning, for reliable information about it\n- When using tools, translate free-text input into English if it is not already in English; never translate or alter IDs, technical values, tags, names, email addresses, phone numbers, addresses, or other structured values.\n- ",
           "maxIterations": 5,
           "returnIntermediateSteps": true,
           "passthroughBinaryImages": true
@@ -167,9 +146,8 @@
         "description": "type: read.\nTool to look at the Order(s) status. Requires Order ID, Email.\nEmail scope: will output all Orders that this Email has (Email must be verified for this scope); keep the order_id field blank.\nOrder_id scope: will output only this order's status; the email connected to this order should exist and filled but might not be verified for this scope. For order_id scope, fill both order_id and email. DO NOT TRY TO VERIFY EMAIL FOR USING THIS SCOPE",
         "workflowId": {
           "__rl": true,
-          "value": "QqGQQSsPnI0gJAhG",
           "mode": "list",
-          "cachedResultUrl": "/workflow/QqGQQSsPnI0gJAhG",
+          "value": "QqGQQSsPnI0gJAhG",
           "cachedResultName": "UN Tool - Lookup Order"
         },
         "workflowInputs": {
@@ -687,7 +665,7 @@
         "select": "channel",
         "channelId": {
           "__rl": true,
-          "value": "={Вставьте сюда ваш ID канала}",
+          "value": "C0BGYNWTDL2",
           "mode": "id"
         },
         "text": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Message_Text', ``, 'string') }}",
@@ -735,7 +713,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        17200,
+        17344,
         11632
       ],
       "id": "66d0df7b-3043-43d0-b53f-02cf796aa384",
@@ -848,8 +826,8 @@
             {
               "id": "e9b498a3-9aa2-4392-8baa-7f07f6322e67",
               "name": "request_started_at_ms",
-              "value": "={{ $json.request_context?.request_started_at_ms ?? null }}",
-              "type": "number"
+              "value": "={{ $now }}",
+              "type": "string"
             },
             {
               "id": "08a154cd-2e03-4b51-a608-c66edba3dae2",
@@ -1376,6 +1354,12 @@
               "name": "ticket_code",
               "value": "={{ $json.ticket_id ?? null }}",
               "type": "string"
+            },
+            {
+              "id": "fc1067f4-a969-4435-a3f4-d7e9f9ca325b",
+              "name": "response_time",
+              "value": "={{ $('Response Time').item.json.timeDifference.seconds }}",
+              "type": "number"
             }
           ]
         },
@@ -1386,7 +1370,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        17408,
+        17520,
         11632
       ],
       "notesInFlow": false
@@ -1556,6 +1540,12 @@
               "name": "ticket_code",
               "value": "={{ null }}",
               "type": "string"
+            },
+            {
+              "id": "d6328240-4837-4690-82b9-7b74c0a1b7d5",
+              "name": "response_time",
+              "value": "={{ $('Fail Response Time').item.json.timeDifference.seconds }}",
+              "type": "number"
             }
           ]
         },
@@ -1566,7 +1556,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        17200,
+        17520,
         11920
       ],
       "notesInFlow": false
@@ -1574,7 +1564,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "-- All related records are saved by a single SQL statement.\n-- $1 must be a JSON string from the preceding Prepare_*_Record node.\nWITH payload AS (\n SELECT $1::jsonb AS p\n), conversation AS (\n INSERT INTO public.support_conversations (\n   conversation_id,channel,external_chat_id,contact_email,status,last_intent,last_outcome,last_ticket_code,last_message_at,closed_at\n )\n SELECT p->>'conversation_id',p->>'channel',p->>'external_chat_id',\n        nullif(p->>'contact_email',''),p->>'conversation_status',\n        nullif(p->>'intent',''),p->>'resolution_status',nullif(p->>'ticket_code',''),NOW(),\n        CASE WHEN p->>'conversation_status'='closed' THEN NOW() ELSE NULL END\n FROM payload\n ON CONFLICT (conversation_id) DO UPDATE SET\n   channel=EXCLUDED.channel,\n   external_chat_id=EXCLUDED.external_chat_id,\n   contact_email=COALESCE(EXCLUDED.contact_email,public.support_conversations.contact_email),\n   status=EXCLUDED.status,last_intent=EXCLUDED.last_intent,last_outcome=EXCLUDED.last_outcome,\n   last_ticket_code=COALESCE(EXCLUDED.last_ticket_code, public.support_conversations.last_ticket_code),\n   last_message_at=NOW(),closed_at=EXCLUDED.closed_at\n RETURNING conversation_id\n), interaction AS (\n INSERT INTO public.support_interactions (\n   conversation_id,source_event_id,user_text,ai_answer,has_image,success,technical_error,\n   has_tool_failure,response_ms,intent,intent_confidence,verified_email,model,bot_version,\n   tool_trace,tool_errors,error_message\n )\n SELECT c.conversation_id,nullif(p->>'source_event_id',''),p->>'user_text',p->>'ai_answer',\n        coalesce((p->>'has_image')::boolean,false), (p->>'success')::boolean,\n        (p->>'technical_error')::boolean,(p->>'has_tool_failure')::boolean,\n        (p->>'response_ms')::integer,nullif(p->>'intent',''),\n        (p->>'intent_confidence')::numeric,nullif(p->>'verified_email',''),\n        nullif(p->>'model',''),nullif(p->>'bot_version',''),\n        coalesce(p->'tool_trace','[]'::jsonb),coalesce(p->'tool_errors','[]'::jsonb),\n        nullif(p->>'error_message','')\n FROM payload CROSS JOIN conversation c\n ON CONFLICT (conversation_id,source_event_id) WHERE source_event_id IS NOT NULL\n DO UPDATE SET\n    ai_answer=EXCLUDED.ai_answer,success=EXCLUDED.success,\n    technical_error=EXCLUDED.technical_error,has_tool_failure=EXCLUDED.has_tool_failure,\n    response_ms=EXCLUDED.response_ms,tool_trace=EXCLUDED.tool_trace,tool_errors=EXCLUDED.tool_errors,\n    error_message=EXCLUDED.error_message\n RETURNING interaction_id,conversation_id\n), customer_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'customer',p->>'user_text',nullif(p->>'source_event_id','')\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'user_text','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), assistant_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'assistant',p->>'ai_answer',\n        CASE WHEN nullif(p->>'source_event_id','') IS NOT NULL THEN (p->>'source_event_id') || ':assistant' ELSE NULL END\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'ai_answer','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), outcome AS (\n INSERT INTO public.conversation_outcomes (\n   interaction_id,conversation_id,intent,intent_confidence,resolution_status,\n   resolution_reason,confidence,need_followup,tools_used,bot_version,ticket_id\n )\n SELECT i.interaction_id,i.conversation_id,nullif(p->>'intent',''),(p->>'intent_confidence')::numeric,\n        p->>'resolution_status',nullif(p->>'resolution_reason',''),(p->>'confidence')::numeric,\n        (p->>'need_followup')::boolean,\n        ARRAY(SELECT jsonb_array_elements_text(coalesce(p->'tools_used','[]'::jsonb))),\n        nullif(p->>'bot_version',''),\n        (SELECT t.id FROM public.support_tickets t WHERE t.ticket_code = nullif(p->>'ticket_code','') LIMIT 1)\n FROM payload CROSS JOIN interaction i\n ON CONFLICT (interaction_id) DO UPDATE SET\n   resolution_status=EXCLUDED.resolution_status,resolution_reason=EXCLUDED.resolution_reason,\n   confidence=EXCLUDED.confidence,need_followup=EXCLUDED.need_followup,\n   tools_used=EXCLUDED.tools_used,ticket_id=COALESCE(EXCLUDED.ticket_id,public.conversation_outcomes.ticket_id)\n RETURNING id\n)\nSELECT i.interaction_id,i.conversation_id,\n (SELECT count(*) FROM customer_message) AS new_customer_messages,\n (SELECT count(*) FROM assistant_message) AS new_assistant_messages,\n (SELECT count(*) FROM outcome) AS outcome_written,\n TRUE AS stored\nFROM interaction i;",
+        "query": "\n-- All related records are saved by a single SQL statement.\n-- $1 must be a JSON string from the preceding Prepare_*_Record node.\n\nWITH payload AS (\n SELECT $1::jsonb AS p\n),\nconversation AS (\n INSERT INTO public.support_conversations (\n   conversation_id,channel,external_chat_id,contact_email,status,\n   last_intent,last_outcome,last_ticket_code,last_message_at,closed_at\n )\n SELECT\n   p->>'conversation_id',\n   p->>'channel',\n   p->>'external_chat_id',\n   nullif(p->>'contact_email',''),\n   p->>'conversation_status',\n   nullif(p->>'intent',''),\n   p->>'resolution_status',\n   nullif(p->>'ticket_code',''),\n   NOW(),\n   CASE WHEN p->>'conversation_status'='closed' THEN NOW() ELSE NULL END\n FROM payload\n ON CONFLICT (conversation_id) DO UPDATE SET\n   channel=EXCLUDED.channel,\n   external_chat_id=EXCLUDED.external_chat_id,\n   contact_email=COALESCE(EXCLUDED.contact_email,public.support_conversations.contact_email),\n   status=EXCLUDED.status,\n   last_intent=EXCLUDED.last_intent,\n   last_outcome=EXCLUDED.last_outcome,\n   last_ticket_code=COALESCE(EXCLUDED.last_ticket_code,public.support_conversations.last_ticket_code),\n   last_message_at=NOW(),\n   closed_at=EXCLUDED.closed_at\n RETURNING conversation_id\n),\ninteraction AS (\n INSERT INTO public.support_interactions (\n   conversation_id,source_event_id,user_text,ai_answer,has_image,success,technical_error,\n   has_tool_failure,response_time,intent,intent_confidence,verified_email,\n   model,bot_version,tool_trace,tool_errors,error_message\n )\n SELECT\n   c.conversation_id,\n   nullif(p->>'source_event_id',''),\n   p->>'user_text',\n   p->>'ai_answer',\n   coalesce((p->>'has_image')::boolean,false),\n   (p->>'success')::boolean,\n   (p->>'technical_error')::boolean,\n   (p->>'has_tool_failure')::boolean,\n   nullif(p->>'response_time','')::numeric(10,3),\n   nullif(p->>'intent',''),\n   (p->>'intent_confidence')::numeric,\n   nullif(p->>'verified_email',''),\n   nullif(p->>'model',''),\n   nullif(p->>'bot_version',''),\n   coalesce(p->'tool_trace','[]'::jsonb),\n   coalesce(p->'tool_errors','[]'::jsonb),\n   nullif(p->>'error_message','')\n FROM payload\n CROSS JOIN conversation c\n ON CONFLICT (conversation_id,source_event_id)\n WHERE source_event_id IS NOT NULL\n DO UPDATE SET\n   ai_answer=EXCLUDED.ai_answer,\n   success=EXCLUDED.success,\n   technical_error=EXCLUDED.technical_error,\n   has_tool_failure=EXCLUDED.has_tool_failure,\n   response_time=COALESCE(EXCLUDED.response_time,public.support_interactions.response_time),\n   tool_trace=EXCLUDED.tool_trace,\n   tool_errors=EXCLUDED.tool_errors,\n   error_message=EXCLUDED.error_message\n RETURNING interaction_id,conversation_id\n),\ncustomer_message AS (\n INSERT INTO public.support_messages (\n   conversation_id,interaction_id,sender_role,message_text,external_message_id\n )\n SELECT\n   i.conversation_id,\n   i.interaction_id,\n   'customer',\n   p->>'user_text',\n   nullif(p->>'source_event_id','')\n FROM payload\n CROSS JOIN interaction i\n WHERE coalesce(p->>'user_text','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role)\n WHERE external_message_id IS NOT NULL\n DO NOTHING\n RETURNING id\n),\nassistant_message AS (\n INSERT INTO public.support_messages (\n   conversation_id,interaction_id,sender_role,message_text,external_message_id\n )\n SELECT\n   i.conversation_id,\n   i.interaction_id,\n   'assistant',\n   p->>'ai_answer',\n   CASE\n     WHEN nullif(p->>'source_event_id','') IS NOT NULL\n     THEN (p->>'source_event_id') || ':assistant'\n     ELSE NULL\n   END\n FROM payload\n CROSS JOIN interaction i\n WHERE coalesce(p->>'ai_answer','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role)\n WHERE external_message_id IS NOT NULL\n DO NOTHING\n RETURNING id\n),\noutcome AS (\n INSERT INTO public.conversation_outcomes (\n   interaction_id,conversation_id,response_time,intent,intent_confidence,\n   resolution_status,resolution_reason,confidence,need_followup,\n   tools_used,bot_version,ticket_id\n )\n SELECT\n   i.interaction_id,\n   i.conversation_id,\n   nullif(p->>'response_time','')::numeric(10,3),\n   nullif(p->>'intent',''),\n   (p->>'intent_confidence')::numeric,\n   p->>'resolution_status',\n   nullif(p->>'resolution_reason',''),\n   (p->>'confidence')::numeric,\n   (p->>'need_followup')::boolean,\n   ARRAY(\n     SELECT jsonb_array_elements_text(coalesce(p->'tools_used','[]'::jsonb))\n   ),\n   nullif(p->>'bot_version',''),\n   (\n     SELECT t.id\n     FROM public.support_tickets t\n     WHERE t.ticket_code=nullif(p->>'ticket_code','')\n     LIMIT 1\n   )\n FROM payload\n CROSS JOIN interaction i\n ON CONFLICT (interaction_id) DO UPDATE SET\n   response_time=COALESCE(EXCLUDED.response_time,public.conversation_outcomes.response_time),\n   resolution_status=EXCLUDED.resolution_status,\n   resolution_reason=EXCLUDED.resolution_reason,\n   confidence=EXCLUDED.confidence,\n   need_followup=EXCLUDED.need_followup,\n   tools_used=EXCLUDED.tools_used,\n   ticket_id=COALESCE(EXCLUDED.ticket_id,public.conversation_outcomes.ticket_id)\n RETURNING id\n)\nSELECT\n i.interaction_id,\n i.conversation_id,\n (SELECT count(*) FROM customer_message) AS new_customer_messages,\n (SELECT count(*) FROM assistant_message) AS new_assistant_messages,\n (SELECT count(*) FROM outcome) AS outcome_written,\n TRUE AS stored\nFROM interaction i;\n",
         "options": {
           "queryReplacement": "={{ [JSON.stringify($json)] }}"
         }
@@ -1584,7 +1574,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        17616,
+        17712,
         11632
       ],
       "notesInFlow": false,
@@ -1599,7 +1589,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "-- All related records are saved by a single SQL statement.\n-- $1 must be a JSON string from the preceding Prepare_*_Record node.\nWITH payload AS (\n SELECT $1::jsonb AS p\n), conversation AS (\n INSERT INTO public.support_conversations (\n   conversation_id,channel,external_chat_id,contact_email,status,last_intent,last_outcome,last_ticket_code,last_message_at,closed_at\n )\n SELECT p->>'conversation_id',p->>'channel',p->>'external_chat_id',\n        nullif(p->>'contact_email',''),p->>'conversation_status',\n        nullif(p->>'intent',''),p->>'resolution_status',nullif(p->>'ticket_code',''),NOW(),\n        CASE WHEN p->>'conversation_status'='closed' THEN NOW() ELSE NULL END\n FROM payload\n ON CONFLICT (conversation_id) DO UPDATE SET\n   channel=EXCLUDED.channel,\n   external_chat_id=EXCLUDED.external_chat_id,\n   contact_email=COALESCE(EXCLUDED.contact_email,public.support_conversations.contact_email),\n   status=EXCLUDED.status,last_intent=EXCLUDED.last_intent,last_outcome=EXCLUDED.last_outcome,\n   last_ticket_code=COALESCE(EXCLUDED.last_ticket_code, public.support_conversations.last_ticket_code),\n   last_message_at=NOW(),closed_at=EXCLUDED.closed_at\n RETURNING conversation_id\n), interaction AS (\n INSERT INTO public.support_interactions (\n   conversation_id,source_event_id,user_text,ai_answer,has_image,success,technical_error,\n   has_tool_failure,response_ms,intent,intent_confidence,verified_email,model,bot_version,\n   tool_trace,tool_errors,error_message\n )\n SELECT c.conversation_id,nullif(p->>'source_event_id',''),p->>'user_text',p->>'ai_answer',\n        coalesce((p->>'has_image')::boolean,false), (p->>'success')::boolean,\n        (p->>'technical_error')::boolean,(p->>'has_tool_failure')::boolean,\n        (p->>'response_ms')::integer,nullif(p->>'intent',''),\n        (p->>'intent_confidence')::numeric,nullif(p->>'verified_email',''),\n        nullif(p->>'model',''),nullif(p->>'bot_version',''),\n        coalesce(p->'tool_trace','[]'::jsonb),coalesce(p->'tool_errors','[]'::jsonb),\n        nullif(p->>'error_message','')\n FROM payload CROSS JOIN conversation c\n ON CONFLICT (conversation_id,source_event_id) WHERE source_event_id IS NOT NULL\n DO UPDATE SET\n    ai_answer=EXCLUDED.ai_answer,success=EXCLUDED.success,\n    technical_error=EXCLUDED.technical_error,has_tool_failure=EXCLUDED.has_tool_failure,\n    response_ms=EXCLUDED.response_ms,tool_trace=EXCLUDED.tool_trace,tool_errors=EXCLUDED.tool_errors,\n    error_message=EXCLUDED.error_message\n RETURNING interaction_id,conversation_id\n), customer_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'customer',p->>'user_text',nullif(p->>'source_event_id','')\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'user_text','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), assistant_message AS (\n INSERT INTO public.support_messages (conversation_id,interaction_id,sender_role,message_text,external_message_id)\n SELECT i.conversation_id,i.interaction_id,'assistant',p->>'ai_answer',\n        CASE WHEN nullif(p->>'source_event_id','') IS NOT NULL THEN (p->>'source_event_id') || ':assistant' ELSE NULL END\n FROM payload CROSS JOIN interaction i\n WHERE coalesce(p->>'ai_answer','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role) WHERE external_message_id IS NOT NULL DO NOTHING\n RETURNING id\n), outcome AS (\n INSERT INTO public.conversation_outcomes (\n   interaction_id,conversation_id,intent,intent_confidence,resolution_status,\n   resolution_reason,confidence,need_followup,tools_used,bot_version,ticket_id\n )\n SELECT i.interaction_id,i.conversation_id,nullif(p->>'intent',''),(p->>'intent_confidence')::numeric,\n        p->>'resolution_status',nullif(p->>'resolution_reason',''),(p->>'confidence')::numeric,\n        (p->>'need_followup')::boolean,\n        ARRAY(SELECT jsonb_array_elements_text(coalesce(p->'tools_used','[]'::jsonb))),\n        nullif(p->>'bot_version',''),\n        (SELECT t.id FROM public.support_tickets t WHERE t.ticket_code = nullif(p->>'ticket_code','') LIMIT 1)\n FROM payload CROSS JOIN interaction i\n ON CONFLICT (interaction_id) DO UPDATE SET\n   resolution_status=EXCLUDED.resolution_status,resolution_reason=EXCLUDED.resolution_reason,\n   confidence=EXCLUDED.confidence,need_followup=EXCLUDED.need_followup,\n   tools_used=EXCLUDED.tools_used,ticket_id=COALESCE(EXCLUDED.ticket_id,public.conversation_outcomes.ticket_id)\n RETURNING id\n)\nSELECT i.interaction_id,i.conversation_id,\n (SELECT count(*) FROM customer_message) AS new_customer_messages,\n (SELECT count(*) FROM assistant_message) AS new_assistant_messages,\n (SELECT count(*) FROM outcome) AS outcome_written,\n TRUE AS stored\nFROM interaction i;",
+        "query": "\n-- All related records are saved by a single SQL statement.\n-- $1 must be a JSON string from the preceding Prepare_*_Record node.\n\nWITH payload AS (\n SELECT $1::jsonb AS p\n),\nconversation AS (\n INSERT INTO public.support_conversations (\n   conversation_id,channel,external_chat_id,contact_email,status,\n   last_intent,last_outcome,last_ticket_code,last_message_at,closed_at\n )\n SELECT\n   p->>'conversation_id',\n   p->>'channel',\n   p->>'external_chat_id',\n   nullif(p->>'contact_email',''),\n   p->>'conversation_status',\n   nullif(p->>'intent',''),\n   p->>'resolution_status',\n   nullif(p->>'ticket_code',''),\n   NOW(),\n   CASE WHEN p->>'conversation_status'='closed' THEN NOW() ELSE NULL END\n FROM payload\n ON CONFLICT (conversation_id) DO UPDATE SET\n   channel=EXCLUDED.channel,\n   external_chat_id=EXCLUDED.external_chat_id,\n   contact_email=COALESCE(EXCLUDED.contact_email,public.support_conversations.contact_email),\n   status=EXCLUDED.status,\n   last_intent=EXCLUDED.last_intent,\n   last_outcome=EXCLUDED.last_outcome,\n   last_ticket_code=COALESCE(EXCLUDED.last_ticket_code,public.support_conversations.last_ticket_code),\n   last_message_at=NOW(),\n   closed_at=EXCLUDED.closed_at\n RETURNING conversation_id\n),\ninteraction AS (\n INSERT INTO public.support_interactions (\n   conversation_id,source_event_id,user_text,ai_answer,has_image,success,technical_error,\n   has_tool_failure,response_time,intent,intent_confidence,verified_email,\n   model,bot_version,tool_trace,tool_errors,error_message\n )\n SELECT\n   c.conversation_id,\n   nullif(p->>'source_event_id',''),\n   p->>'user_text',\n   p->>'ai_answer',\n   coalesce((p->>'has_image')::boolean,false),\n   (p->>'success')::boolean,\n   (p->>'technical_error')::boolean,\n   (p->>'has_tool_failure')::boolean,\n   nullif(p->>'response_time','')::numeric(10,3),\n   nullif(p->>'intent',''),\n   (p->>'intent_confidence')::numeric,\n   nullif(p->>'verified_email',''),\n   nullif(p->>'model',''),\n   nullif(p->>'bot_version',''),\n   coalesce(p->'tool_trace','[]'::jsonb),\n   coalesce(p->'tool_errors','[]'::jsonb),\n   nullif(p->>'error_message','')\n FROM payload\n CROSS JOIN conversation c\n ON CONFLICT (conversation_id,source_event_id)\n WHERE source_event_id IS NOT NULL\n DO UPDATE SET\n   ai_answer=EXCLUDED.ai_answer,\n   success=EXCLUDED.success,\n   technical_error=EXCLUDED.technical_error,\n   has_tool_failure=EXCLUDED.has_tool_failure,\n   response_time=COALESCE(EXCLUDED.response_time,public.support_interactions.response_time),\n   tool_trace=EXCLUDED.tool_trace,\n   tool_errors=EXCLUDED.tool_errors,\n   error_message=EXCLUDED.error_message\n RETURNING interaction_id,conversation_id\n),\ncustomer_message AS (\n INSERT INTO public.support_messages (\n   conversation_id,interaction_id,sender_role,message_text,external_message_id\n )\n SELECT\n   i.conversation_id,\n   i.interaction_id,\n   'customer',\n   p->>'user_text',\n   nullif(p->>'source_event_id','')\n FROM payload\n CROSS JOIN interaction i\n WHERE coalesce(p->>'user_text','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role)\n WHERE external_message_id IS NOT NULL\n DO NOTHING\n RETURNING id\n),\nassistant_message AS (\n INSERT INTO public.support_messages (\n   conversation_id,interaction_id,sender_role,message_text,external_message_id\n )\n SELECT\n   i.conversation_id,\n   i.interaction_id,\n   'assistant',\n   p->>'ai_answer',\n   CASE\n     WHEN nullif(p->>'source_event_id','') IS NOT NULL\n     THEN (p->>'source_event_id') || ':assistant'\n     ELSE NULL\n   END\n FROM payload\n CROSS JOIN interaction i\n WHERE coalesce(p->>'ai_answer','')<>''\n ON CONFLICT (conversation_id,external_message_id,sender_role)\n WHERE external_message_id IS NOT NULL\n DO NOTHING\n RETURNING id\n),\noutcome AS (\n INSERT INTO public.conversation_outcomes (\n   interaction_id,conversation_id,response_time,intent,intent_confidence,\n   resolution_status,resolution_reason,confidence,need_followup,\n   tools_used,bot_version,ticket_id\n )\n SELECT\n   i.interaction_id,\n   i.conversation_id,\n   nullif(p->>'response_time','')::numeric(10,3),\n   nullif(p->>'intent',''),\n   (p->>'intent_confidence')::numeric,\n   p->>'resolution_status',\n   nullif(p->>'resolution_reason',''),\n   (p->>'confidence')::numeric,\n   (p->>'need_followup')::boolean,\n   ARRAY(\n     SELECT jsonb_array_elements_text(coalesce(p->'tools_used','[]'::jsonb))\n   ),\n   nullif(p->>'bot_version',''),\n   (\n     SELECT t.id\n     FROM public.support_tickets t\n     WHERE t.ticket_code=nullif(p->>'ticket_code','')\n     LIMIT 1\n   )\n FROM payload\n CROSS JOIN interaction i\n ON CONFLICT (interaction_id) DO UPDATE SET\n   response_time=COALESCE(EXCLUDED.response_time,public.conversation_outcomes.response_time),\n   resolution_status=EXCLUDED.resolution_status,\n   resolution_reason=EXCLUDED.resolution_reason,\n   confidence=EXCLUDED.confidence,\n   need_followup=EXCLUDED.need_followup,\n   tools_used=EXCLUDED.tools_used,\n   ticket_id=COALESCE(EXCLUDED.ticket_id,public.conversation_outcomes.ticket_id)\n RETURNING id\n)\nSELECT\n i.interaction_id,\n i.conversation_id,\n (SELECT count(*) FROM customer_message) AS new_customer_messages,\n (SELECT count(*) FROM assistant_message) AS new_assistant_messages,\n (SELECT count(*) FROM outcome) AS outcome_written,\n TRUE AS stored\nFROM interaction i;\n",
         "options": {
           "queryReplacement": "={{ [JSON.stringify($json)] }}"
         }
@@ -1609,7 +1599,7 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        17616,
+        17712,
         11920
       ],
       "notesInFlow": false,
@@ -1899,15 +1889,15 @@
     },
     {
       "parameters": {
-        "content": "## Все удачные запуски сохраняются в базу данных. Для статистики возможных успешных обращений так же определяется намерение пользователя и что произошло. \n\n## При появлении ошибок когда пользователь не получил ответ, работает ветка ниже",
-        "height": 256,
+        "content": "## Все удачные запуски и время выполнения сохраняются в базу данных. Для статистики возможных успешных обращений так же определяется намерение пользователя и что произошло.\n\n## При появлении ошибок когда пользователь не получил ответ, работает ветка ниже",
+        "height": 272,
         "width": 512
       },
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        17200,
-        11360
+        17344,
+        11344
       ],
       "id": "7cec31b7-80c8-4d65-82ae-8890a30eb4b6",
       "name": "Sticky Note9"
@@ -1956,13 +1946,13 @@
     },
     {
       "parameters": {
-        "model": "qwen2.5:14b"
+        "model": "=nomic-embed-text"
       },
       "type": "@n8n/n8n-nodes-langchain.embeddingsOllama",
       "typeVersion": 1,
       "position": [
-        17056,
-        12448
+        17040,
+        12432
       ],
       "id": "b2a1d20b-1dc8-4ef9-a939-fb4d2a92bd6d",
       "name": "Embeddings Ollama",
@@ -1972,21 +1962,70 @@
           "name": "Ollama account"
         }
       }
+    },
+    {
+      "parameters": {
+        "operation": "getTimeBetweenDates",
+        "startDate": "={{ $('Message Edit').item.json.request_started_at_ms }}",
+        "endDate": "={{ $now }}",
+        "units": [
+          "second"
+        ],
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dateTime",
+      "typeVersion": 2,
+      "position": [
+        17168,
+        11920
+      ],
+      "id": "e760ca9b-0240-4ba3-98bc-f0067bd16bb3",
+      "name": "Fail Response Time"
+    },
+    {
+      "parameters": {
+        "operation": "getTimeBetweenDates",
+        "startDate": "={{ $('Message Edit').item.json.request_started_at_ms }}",
+        "endDate": "={{ $now }}",
+        "units": [
+          "second"
+        ],
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dateTime",
+      "typeVersion": 2,
+      "position": [
+        17168,
+        11632
+      ],
+      "id": "eb674836-b128-4873-af26-f99daf456574",
+      "name": "Response Time"
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Use for factual UnitParts questions about products, compatibility, the website, delivery, payment and company policies. Base answers only on retrieved knowledge. If no relevant information is found, say so and ask for clarification or offer human support. Never invent product or policy details.",
+        "tableName": "Vector_Support_Knowledge",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePGVector",
+      "typeVersion": 1.3,
+      "position": [
+        17040,
+        12288
+      ],
+      "id": "3c25480b-5edf-44eb-871b-a881c9805c9a",
+      "name": "RAG Questions Info",
+      "credentials": {
+        "postgres": {
+          "id": "skuEkkhOyf39xilr",
+          "name": "Supabase SupportAI"
+        }
+      }
     }
   ],
   "pinData": {},
   "connections": {
-    "RAG Questions Info": {
-      "ai_tool": [
-        [
-          {
-            "node": "AI Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Structured Output Parser": {
       "ai_outputParser": [
         [
@@ -2185,14 +2224,14 @@
       "main": [
         [
           {
-            "node": "Outcome Resolver",
+            "node": "Response Time",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Prepare Error Record",
+            "node": "Fail Response Time",
             "type": "main",
             "index": 0
           }
@@ -2203,7 +2242,7 @@
       "main": [
         [
           {
-            "node": "Prepare Error Record",
+            "node": "Fail Response Time",
             "type": "main",
             "index": 0
           }
@@ -2268,14 +2307,14 @@
       "main": [
         [
           {
-            "node": "Outcome Resolver",
+            "node": "Response Time",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Prepare Error Record",
+            "node": "Fail Response Time",
             "type": "main",
             "index": 0
           }
@@ -2286,7 +2325,7 @@
       "main": [
         [
           {
-            "node": "Prepare Error Record",
+            "node": "Fail Response Time",
             "type": "main",
             "index": 0
           }
@@ -2383,6 +2422,39 @@
           }
         ]
       ]
+    },
+    "Fail Response Time": {
+      "main": [
+        [
+          {
+            "node": "Prepare Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Time": {
+      "main": [
+        [
+          {
+            "node": "Outcome Resolver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RAG Questions Info": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -2393,7 +2465,7 @@
     "timeSavedMode": "fixed",
     "callerPolicy": "workflowsFromSameOwner"
   },
-  "versionId": "d237df0c-e252-450f-a44a-ecf5bd3992fc",
+  "versionId": "48b80174-f2bd-4618-af10-caede26b9290",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "9f86c9b34b49cb2ed34c7b5df6c70c98fa36b3ec261d92bcd48b41c72a79e35a"
